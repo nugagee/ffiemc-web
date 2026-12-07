@@ -107,6 +107,18 @@ function preheaderText(body) {
   return String(body || "").replace(/\s+/g, " ").trim().slice(0, 140);
 }
 
+/** Weekly social media meeting mail is addressed to the team, not "Hi Mr". */
+export function isSocialMediaMeetingMail({ title = "", subject = "", body = "" } = {}) {
+  const hay = `${title}\n${subject}\n${body}`.toLowerCase();
+  return /social\s*media/.test(hay) && /meeting/.test(hay);
+}
+
+export function announcementGreeting({ fullName = "", title = "", subject = "", body = "" } = {}) {
+  if (isSocialMediaMeetingMail({ title, subject, body })) return "Dear Team";
+  const first = String(fullName || "").trim().split(/\s+/)[0] || "Friend";
+  return `Hi ${first}`;
+}
+
 /**
  * Build the subject, plain text, and HTML for one recipient.
  * Text-only announcements (no images, no button) stay a simple letter.
@@ -123,9 +135,12 @@ export function buildMemberAnnouncementContent({
   buttonUrl = "",
   buttonLabel = "",
 } = {}) {
-  const first = String(fullName || "").trim().split(/\s+/)[0] || "Friend";
   const mailSubject = String(subject || title || "Church announcement").trim() || "Church announcement";
-  const message = String(body || "").trim();
+  const greeting = announcementGreeting({ fullName, title, subject: mailSubject, body });
+  const message = (isSocialMediaMeetingMail({ title, subject: mailSubject, body })
+    ? String(body || "").replace(/^\s*hi\s+(mr|mrs|ms|miss|dr)\b[^\n]*,?\s*/i, "")
+    : String(body || "")
+  ).trim();
   const program = String(programTitle || "").trim();
   const header = safeHttpUrl(headerImageUrl);
   const gallery = normalizeAnnouncementImages(images).filter((img) => img.url !== header);
@@ -136,7 +151,7 @@ export function buildMemberAnnouncementContent({
     .slice(0, MAX_BUTTON_LABEL);
   const buttonText = link ? label || "Learn more" : "";
 
-  const textParts = [`Hi ${first},`, "", message];
+  const textParts = [`${greeting},`, "", message];
   if (program) textParts.push("", `Program: ${program}`);
   if (header) textParts.push("", `Header image: ${header}`);
   if (gallery.length) {
@@ -201,7 +216,7 @@ export function buildMemberAnnouncementContent({
           <tr>
             <td style="padding:24px 24px 8px;">
               <h1 style="margin:0 0 16px;font-family:Arial,Helvetica,sans-serif;font-size:22px;line-height:1.3;color:#111827;">${escapeHtml(mailSubject)}</h1>
-              <p style="margin:0 0 14px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.55;color:#1f2937;">Hi ${escapeHtml(first)},</p>
+              <p style="margin:0 0 14px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.55;color:#1f2937;">${escapeHtml(greeting)},</p>
               ${plainBlocks(message)}
               ${programHtml}
             </td>

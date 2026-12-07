@@ -49,6 +49,14 @@ function originBase() {
   return window.location.origin;
 }
 
+function monthSlugPreview(form, months, editingId) {
+  const name = MONTH_NAMES[Number(form?.month) - 1];
+  if (!name) return "";
+  const base = name.toLowerCase();
+  const taken = (months || []).some((m) => m.slug === base && m.id !== editingId);
+  return taken ? `${base}-${form.year}` : base;
+}
+
 function buildShareText(detail) {
   if (!detail?.month) return "";
   const s = detail.summary || {};
@@ -233,6 +241,22 @@ export default function MediaContributionsPage() {
     [detail]
   );
 
+  const purse = useMemo(() => {
+    return months.reduce(
+      (acc, row) => {
+        const summary = row.summary || {};
+        const raised = Number(summary.total_raised || 0);
+        const commitments = Number(summary.commitments_total || 0);
+        const balance = summary.balance == null ? raised - commitments : Number(summary.balance);
+        acc.raised += raised;
+        acc.commitments += commitments;
+        acc.balance += balance;
+        return acc;
+      },
+      { raised: 0, commitments: 0, balance: 0 }
+    );
+  }, [months]);
+
   const openMonthWorkspace = async (id) => {
     setSelectedMonthId(id);
     setTab("workspace");
@@ -264,6 +288,7 @@ export default function MediaContributionsPage() {
         label:
           monthForm.label ||
           `${MONTH_NAMES[Number(monthForm.month) - 1]} ${monthForm.year}`,
+        slug: monthSlugPreview(monthForm, months, editingMonth?.id),
         target_amount: monthForm.target_amount === "" ? null : monthForm.target_amount,
       });
       toast.success(editingMonth ? "Month updated" : "Month created");
@@ -363,6 +388,28 @@ export default function MediaContributionsPage() {
       <p className="text-sm text-gray-500 mt-2 max-w-3xl">
         Track monthly team dues, analyze payments with live charts, log equipment commitments, and share a clean audit report with the team.
       </p>
+
+      <Card className="mt-6 border-0 shadow-md bg-gradient-to-br from-emerald-700 to-emerald-800 text-white">
+        <div className="p-5 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+          <div>
+            <p className="text-xs uppercase tracking-[0.18em] text-white/75 font-semibold flex items-center gap-2">
+              <Wallet className="h-4 w-4" /> Purse balance
+            </p>
+            <p className="text-3xl font-bold mt-2">{loading && months.length === 0 ? "—" : money(purse.balance)}</p>
+            <p className="text-sm text-white/80 mt-1">Overall total left after commitments, across every month.</p>
+          </div>
+          <div className="grid grid-cols-2 gap-3 text-sm min-w-[16rem]">
+            <div className="rounded-xl bg-white/10 px-3 py-2">
+              <p className="text-xs text-white/70">Raised</p>
+              <p className="font-semibold">{money(purse.raised)}</p>
+            </div>
+            <div className="rounded-xl bg-white/10 px-3 py-2">
+              <p className="text-xs text-white/70">Commitments</p>
+              <p className="font-semibold">{money(purse.commitments)}</p>
+            </div>
+          </div>
+        </div>
+      </Card>
 
       <PageToolbar
         className="mt-6 mb-6"
@@ -951,6 +998,9 @@ export default function MediaContributionsPage() {
                 onChange={(e) => setMonthForm({ ...monthForm, label: e.target.value })}
               />
             </div>
+            <p className="text-xs text-gray-500">
+              Public link: /contribute/media/{monthSlugPreview(monthForm, months, editingMonth?.id)}
+            </p>
             <div className="space-y-1.5">
               <Label>Target amount (₦)</Label>
               <Input type="number" value={monthForm.target_amount} onChange={(e) => setMonthForm({ ...monthForm, target_amount: e.target.value })} />

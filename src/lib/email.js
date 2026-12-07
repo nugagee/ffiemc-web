@@ -3,6 +3,7 @@ import { SURVEY_FEATURES } from "../features/experienceSurvey/surveyHelpers";
 import {
   announcementMediaFromRow,
   buildMemberAnnouncementContent,
+  isSocialMediaMeetingMail,
   memberAnnouncementSmsText,
 } from "./announcementEmail";
 
@@ -265,6 +266,56 @@ export async function sendContactEmails({
           subject: "We've received your message — FFIEM",
           text: confirmText,
           html: brandedEmailHtml({ title: "Message received", bodyText: confirmText }),
+          replyTo: adminEmail || DEFAULT_ADMIN_EMAIL,
+        }
+      : undefined,
+  });
+}
+
+export async function sendGivingConsentEmails({
+  name,
+  email,
+  consentText,
+  agreedAt,
+  adminEmail,
+  secondaryEmails,
+  adminEmails,
+}) {
+  const adminText =
+    `New willing giver agreement from the donate page\n\n` +
+    `Name: ${name}\nEmail: ${email}\nAgreed at: ${agreedAt}\n\n${consentText}`;
+  const first = (name || "").split(" ")[0] || name;
+  const confirmText =
+    `Hi ${first},\n\n` +
+    `Thank you. We have recorded your willing giver agreement with ${FROM_DISPLAY}.\n\n` +
+    `${consentText}\n\n` +
+    `Bank transfers are made at your own initiative using the account details on the giving page.\n\n— ${FROM_DISPLAY}`;
+
+  return sendViaSupabaseEmail({
+    purpose: "contact",
+    notifyAdmins: true,
+    adminEmail,
+    secondaryEmails,
+    adminEmails,
+    subject: "Willing giver agreement",
+    text: adminText,
+    html: brandedEmailHtml({
+      title: "Willing giver agreement",
+      preheader: `${name} confirmed a willing gift`,
+      bodyHtml:
+        fieldsTable([
+          ["Name", name],
+          ["Email", email],
+          ["Agreed at", agreedAt],
+        ]) + plainToHtmlBlocks(consentText),
+    }),
+    replyTo: email || DEFAULT_ADMIN_EMAIL,
+    confirm: email
+      ? {
+          to: email,
+          subject: "Your willing giver agreement — FFIEM",
+          text: confirmText,
+          html: brandedEmailHtml({ title: "Agreement recorded", bodyText: confirmText }),
           replyTo: adminEmail || DEFAULT_ADMIN_EMAIL,
         }
       : undefined,
@@ -1020,8 +1071,9 @@ export async function sendMeetingInviteEmail({
 }) {
   if (!toEmail) throw new Error("Recipient email is required");
   const first = (fullName || "").split(" ")[0] || fullName || "Beloved";
+  const greeting = isSocialMediaMeetingMail({ title, description }) ? "Dear Team" : `Dear ${first}`;
   const text =
-    `Dear ${first},\n\nYou are invited to a church meeting.\n\n` +
+    `${greeting},\n\nYou are invited to a church meeting.\n\n` +
     `━━━━━━━━━━━━━━━━━━━━━━━━\n${title}\nWhen: ${whenLabel}\n━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `${description ? `${description}\n\n` : ""}` +
     `JOIN THE MEETING\n${meetUrl || pageUrl}\n\n` +
@@ -1037,6 +1089,7 @@ export async function sendMeetingInviteEmail({
     html: brandedEmailHtml({
       title: "Meeting invitation",
       bodyHtml:
+        `<p style="margin:0 0 14px;line-height:1.55;color:#1f2937">${greeting},</p>` +
         fieldsTable([
           ["Meeting", title],
           ["When", whenLabel],

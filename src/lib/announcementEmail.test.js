@@ -27,6 +27,28 @@ describe("member announcement email", () => {
     expect(mail.html).toContain("<table");
   });
 
+  test("addresses the weekly social media meeting to the team", () => {
+    const mail = buildMemberAnnouncementContent({
+      fullName: "Mr Olajide Adewale Adenuga",
+      title: "Weekly Social Media Meeting",
+      body: "We meet tonight at 8pm. Please come with your reports.",
+    });
+
+    expect(mail.text.startsWith("Dear Team,")).toBe(true);
+    expect(mail.text).not.toMatch(/Hi Mr/i);
+    expect(mail.html).toContain("Dear Team,");
+    expect(mail.html).not.toContain("Hi Mr");
+
+    const pasted = buildMemberAnnouncementContent({
+      fullName: "Mr Joshua Shontan",
+      subject: "Weekly social media meeting",
+      body: "Hi Mr,\n\nPlease join the team call at 8pm.",
+    });
+    expect(pasted.text.startsWith("Dear Team,")).toBe(true);
+    expect(pasted.text).toContain("Please join the team call at 8pm.");
+    expect(pasted.text).not.toMatch(/Hi Mr/i);
+  });
+
   test("renders a header, flyer images, and a button in HTML and plain text", () => {
     const mail = buildMemberAnnouncementContent({
       fullName: "Samuel Ade",

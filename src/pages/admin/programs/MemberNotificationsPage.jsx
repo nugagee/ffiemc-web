@@ -619,7 +619,7 @@ export default function MemberNotificationsPage() {
             <DialogTitle>Email preview</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-gray-500">
-            This is the message members receive. Images load from their public addresses, the same way Gmail, Outlook, and Apple Mail load them. The greeting uses “Member” here; each recipient sees their own first name.
+            This is the message members receive. Images load from their public addresses, the same way Gmail, Outlook, and Apple Mail load them. Weekly social media meeting mail opens with “Dear Team”. Other announcements use each recipient’s first name.
           </p>
           {emailPreview ? (
             <>
