@@ -1,10 +1,24 @@
-// Daily Growth spool: ensure queue (Bible API when empty) → publish one/category → email members.
+// Daily Growth spool.
+// Morning (06:00 Europe/London): publish today's scheduled row per category,
+// or the oldest queued row if none was reserved, then email members.
+// Evening (20:00 UTC, ?schedule_next=1): reserve tomorrow's rows as scheduled.
+// A per-date image is placed at the top of the email when it loads.
+// Riddle answers are never included in the email.
 // Deploy: supabase functions deploy spool-daily-growth --no-verify-jwt
 // Secrets: GROWTH_CRON_SECRET, RESEND_API_KEY, FROM_EMAIL
-// Schedule: 06:00 Europe/London. pg_cron is 0 5,6 * * * UTC and
-// invoke_growth_at_london_6() sends only when the London hour is 6.
 
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { buildGrowthDigest, resolveGrowthEmailImage, safeGrowthImageUrl } from "./digest.ts";
+import {
+  GROWTH_SEEDS,
+  LOW_QUEUE_DAYS,
+  addDaysISO,
+  buildLowQueueAlert,
+  formatDayISO,
+  noEligibleSeedMessage,
+  pickGrowthSeed,
+  rowsToHistory,
+} from "./pickSeed.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -23,64 +37,6 @@ const CAT_LABEL: Record<string, string> = {
   riddle: "Bible Riddle",
 };
 
-type Seed = {
-  category: "trait" | "prophecy" | "fact" | "riddle";
-  title: string;
-  scripture: string;
-  body: string;
-  answer?: string;
-};
-
-/** Rotating catalog — verse text is filled from bible-api.com at spool time. */
-const GROWTH_SEEDS: Seed[] = [
-  // Traits
-  { category: "trait", title: "Love", scripture: "1 Corinthians 13:4-7", body: "Love is patient and kind. Let this mark how you treat others today." },
-  { category: "trait", title: "Joy", scripture: "Nehemiah 8:10", body: "The joy of the Lord is your strength — choose rejoicing even in pressure." },
-  { category: "trait", title: "Peace", scripture: "Philippians 4:6-7", body: "Trade anxiety for prayer, and God’s peace will guard your heart." },
-  { category: "trait", title: "Patience", scripture: "James 1:2-4", body: "Trials produce steadfastness. Wait on God without complaining." },
-  { category: "trait", title: "Kindness", scripture: "Ephesians 4:32", body: "Be kind and tenderhearted, forgiving as Christ forgave you." },
-  { category: "trait", title: "Faithfulness", scripture: "Luke 16:10", body: "Faithfulness in little things prepares you for greater trust." },
-  { category: "trait", title: "Gentleness", scripture: "Galatians 5:22-23", body: "Gentleness is fruit of the Spirit — respond softly, not harshly." },
-  { category: "trait", title: "Self-control", scripture: "Proverbs 25:28", body: "A person without self-control is like a city without walls." },
-  { category: "trait", title: "Humility", scripture: "Philippians 2:3-4", body: "Count others more significant than yourself; look to their interests." },
-  { category: "trait", title: "Courage", scripture: "Joshua 1:9", body: "Be strong and courageous — the Lord your God is with you." },
-  { category: "trait", title: "Integrity", scripture: "Proverbs 11:3", body: "Integrity guides the upright; walk honestly before God and people." },
-  { category: "trait", title: "Gratitude", scripture: "1 Thessalonians 5:16-18", body: "Rejoice, pray, and give thanks in all circumstances." },
-
-  // Prophecies
-  { category: "prophecy", title: "Born in Bethlehem", scripture: "Micah 5:2", body: "Centuries before Christ, Micah foretold the Messiah’s birthplace — fulfilled in Matthew 2." },
-  { category: "prophecy", title: "A suffering Servant", scripture: "Isaiah 53:5", body: "Isaiah saw One pierced for our transgressions — fulfilled at the cross." },
-  { category: "prophecy", title: "The virgin birth", scripture: "Isaiah 7:14", body: "A virgin would bear a son called Immanuel — God with us." },
-  { category: "prophecy", title: "Triumphal entry", scripture: "Zechariah 9:9", body: "Your King comes humble, riding on a donkey — fulfilled on Palm Sunday." },
-  { category: "prophecy", title: "Betrayed for silver", scripture: "Zechariah 11:12-13", body: "Thirty pieces of silver and the potter’s field — fulfilled in Judas’ betrayal." },
-  { category: "prophecy", title: "Pierced hands and feet", scripture: "Psalm 22:16", body: "David’s psalm describes crucifixion long before Rome practiced it." },
-  { category: "prophecy", title: "Resurrection hope", scripture: "Psalm 16:10", body: "God would not abandon His Holy One to the grave — fulfilled in Christ’s rising." },
-  { category: "prophecy", title: "A new covenant", scripture: "Jeremiah 31:31-33", body: "God promised a new covenant written on hearts — sealed in Jesus’ blood." },
-  { category: "prophecy", title: "Light to the nations", scripture: "Isaiah 49:6", body: "Salvation would reach the ends of the earth through the Servant." },
-  { category: "prophecy", title: "Spirit poured out", scripture: "Joel 2:28-29", body: "God would pour out His Spirit on all flesh — fulfilled at Pentecost." },
-
-  // Facts
-  { category: "fact", title: "Shortest verse", scripture: "John 11:35", body: "“Jesus wept.” — the shortest verse in many English Bibles, showing His compassion." },
-  { category: "fact", title: "Longest chapter", scripture: "Psalm 119:105", body: "Psalm 119 is the longest chapter, celebrating God’s word as a lamp to our feet." },
-  { category: "fact", title: "Creation word", scripture: "Genesis 1:3", body: "God spoke light into being — His word still creates and orders life." },
-  { category: "fact", title: "Two of every kind?", scripture: "Genesis 7:2-3", body: "Noah took more than two of clean animals — provision for sacrifice after the flood." },
-  { category: "fact", title: "The Shema", scripture: "Deuteronomy 6:4-5", body: "Israel’s core confession: the Lord is one — love Him with all your heart." },
-  { category: "fact", title: "Armor of God", scripture: "Ephesians 6:11", body: "Believers are called to put on the whole armor of God against spiritual schemes." },
-  { category: "fact", title: "Fruit of the Spirit", scripture: "Galatians 5:22-23", body: "Nine Spirit-produced virtues mark a life led by God, not the flesh." },
-  { category: "fact", title: "Great Commission", scripture: "Matthew 28:19-20", body: "Jesus sends disciples to all nations, promising His presence to the end of the age." },
-  { category: "fact", title: "New creation", scripture: "2 Corinthians 5:17", body: "In Christ, the old has passed away — a person becomes a new creation." },
-  { category: "fact", title: "Living water", scripture: "John 4:13-14", body: "Jesus offers water that becomes a spring of eternal life within." },
-
-  // Riddles
-  { category: "riddle", title: "A bush that burned", scripture: "Exodus 3:2", body: "What burned with fire yet was not consumed — and spoke God’s call?", answer: "The burning bush (Moses at Horeb)." },
-  { category: "riddle", title: "Stronger than a lion?", scripture: "Judges 14:14", body: "Out of the eater came something to eat; out of the strong came something sweet. What was it?", answer: "Samson’s riddle — honey from the lion’s carcass." },
-  { category: "riddle", title: "What fell but never broke?", scripture: "Acts 9:4", body: "Who fell to the ground on the Damascus road yet rose with a new name and mission?", answer: "Saul of Tarsus (Paul)." },
-  { category: "riddle", title: "Walls without hands", scripture: "Joshua 6:20", body: "Which city walls fell after a shout and trumpet blast, not by siege engines?", answer: "Jericho." },
-  { category: "riddle", title: "Fed by birds", scripture: "1 Kings 17:6", body: "Which prophet was fed bread and meat by ravens beside a brook?", answer: "Elijah at the brook Cherith." },
-  { category: "riddle", title: "Sleeping in a storm", scripture: "Mark 4:38-39", body: "Who slept in a boat during a storm, then stilled wind and waves with a word?", answer: "Jesus." },
-  { category: "riddle", title: "Writing on the wall", scripture: "Daniel 5:5", body: "Whose feast ended when a hand wrote judgment on the palace wall?", answer: "Belshazzar of Babylon." },
-  { category: "riddle", title: "Three in the fire", scripture: "Daniel 3:25", body: "Who walked unbound in a blazing furnace with a fourth like a son of the gods?", answer: "Shadrach, Meshach, and Abednego." },
-];
 
 function authorized(req: Request) {
   const cronSecret = Deno.env.get("GROWTH_CRON_SECRET") || "";
@@ -186,49 +142,98 @@ async function fetchVerse(ref: string): Promise<string> {
   return text;
 }
 
-function pickSeed(category: string, dayIndex: number, usedTitles: Set<string>): Seed | null {
-  const pool = GROWTH_SEEDS.filter((s) => s.category === category);
-  if (!pool.length) return null;
-  for (let i = 0; i < pool.length; i++) {
-    const seed = pool[(dayIndex + i) % pool.length];
-    if (!usedTitles.has(seed.title.toLowerCase())) return seed;
+const GROWTH_CATEGORIES = ["trait", "prophecy", "fact", "riddle"];
+
+type AutofillResult = {
+  created: string[];
+  errors: string[];
+  skipped: { category: string; reason: string }[];
+};
+
+async function loadGrowthHistory(supabase: SupabaseClient) {
+  const pageSize = 1000;
+  const rows: {
+    title?: string;
+    scripture_ref?: string;
+    published_on?: string | null;
+    status?: string;
+    created_at?: string | null;
+  }[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase
+      .from("daily_growth_items")
+      .select("title, scripture_ref, published_on, status, created_at")
+      .in("status", ["queued", "scheduled", "published", "archived"])
+      .order("id", { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) throw error;
+    const page = data || [];
+    rows.push(...page);
+    if (page.length < pageSize) break;
   }
-  return pool[dayIndex % pool.length];
+  return rows;
 }
 
 async function ensureQueueFromBibleApi(
   supabase: SupabaseClient,
   categories: string[]
-): Promise<{ created: string[]; errors: string[] }> {
+): Promise<AutofillResult> {
   const created: string[] = [];
   const errors: string[] = [];
+  const skipped: { category: string; reason: string }[] = [];
+  const today = formatDayISO(new Date());
   const dayIndex = lagosDayIndex();
 
-  const { data: existingRows } = await supabase
-    .from("daily_growth_items")
-    .select("title, category, status")
-    .in("status", ["queued", "published"]);
-
-  const usedTitles = new Set(
-    (existingRows || [])
-      .filter((r: { status?: string }) => r.status === "published")
-      .map((r: { title?: string }) => String(r.title || "").toLowerCase())
-  );
+  let history;
+  try {
+    history = rowsToHistory(await loadGrowthHistory(supabase), today);
+  } catch (e) {
+    const message = `Could not read publication history: ${String((e as Error)?.message || e)}`;
+    errors.push(message);
+    console.error(`spool-daily-growth ${message}`);
+    return { created, errors, skipped };
+  }
 
   for (const category of categories) {
-    if (!["trait", "prophecy", "fact", "riddle"].includes(category)) continue;
+    if (!GROWTH_CATEGORIES.includes(category)) continue;
 
-    const { count } = await supabase
+    const { count: scheduledCount, error: scheduledError } = await supabase
+      .from("daily_growth_items")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "scheduled")
+      .eq("category", category)
+      .eq("published_on", today);
+    if (scheduledError) {
+      errors.push(`${category}: ${scheduledError.message}`);
+      continue;
+    }
+    // A row already dated for today is published by spool_daily_growth().
+    if ((scheduledCount || 0) > 0) continue;
+
+    const { count, error: countError } = await supabase
       .from("daily_growth_items")
       .select("id", { count: "exact", head: true })
       .eq("status", "queued")
       .eq("category", category);
-
+    if (countError) {
+      errors.push(`${category}: ${countError.message}`);
+      continue;
+    }
+    // Queued items are published by spool_daily_growth() before any seed is used.
     if ((count || 0) > 0) continue;
 
-    const seed = pickSeed(category, dayIndex, usedTitles);
+    const seed = pickGrowthSeed({
+      category,
+      seeds: GROWTH_SEEDS,
+      history,
+      today,
+      dayIndex,
+    });
     if (!seed) {
-      errors.push(`No seed for ${category}`);
+      const reason = noEligibleSeedMessage(category);
+      errors.push(reason);
+      skipped.push({ category, reason });
+      console.error(`spool-daily-growth ${reason}`);
       continue;
     }
 
@@ -246,14 +251,168 @@ async function ensureQueueFromBibleApi(
       });
       if (error) throw error;
       created.push(`${category}:${seed.title}`);
-      usedTitles.add(seed.title.toLowerCase());
+      history.push({
+        title: seed.title,
+        scripture: seed.scripture,
+        publishedOn: today,
+      });
       await delay(350);
     } catch (e) {
       errors.push(`${category}: ${String((e as Error)?.message || e)}`);
     }
   }
 
-  return { created, errors };
+  return { created, errors, skipped };
+}
+
+function isDuplicateAlert(error: { code?: string; message?: string }) {
+  return error.code === "23505" || /duplicate key|unique constraint/i.test(error.message || "");
+}
+
+async function releaseQueueAlerts(supabase: SupabaseClient, ids: string[]) {
+  if (!ids.length) return;
+  const { error } = await supabase.from("daily_growth_queue_alerts").delete().in("id", ids);
+  if (error) console.error(`spool-daily-growth could not release queue alert: ${error.message}`);
+}
+
+async function alertLowQueues(
+  supabase: SupabaseClient,
+  categories: string[],
+  autofill: AutofillResult,
+  supabaseUrl: string,
+  serviceKey: string
+) {
+  const today = formatDayISO(new Date());
+  const low: { category: string; queued: number; detail: string }[] = [];
+
+  for (const category of categories) {
+    if (!GROWTH_CATEGORIES.includes(category)) continue;
+    const { count, error } = await supabase
+      .from("daily_growth_items")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "queued")
+      .eq("category", category);
+    if (error) return { sent: false, error: error.message, claimed: [] as string[] };
+    const queued = count || 0;
+    if (queued >= LOW_QUEUE_DAYS) continue;
+    const skip = autofill.skipped.find((item) => item.category === category);
+    const failure = autofill.errors.find((item) => item.startsWith(`${category}:`));
+    const detail = [
+      `${queued} queued (below ${LOW_QUEUE_DAYS} days of supply)`,
+      skip?.reason || (!skip && failure ? failure : ""),
+    ]
+      .filter(Boolean)
+      .join(". ");
+    low.push({ category, queued, detail });
+  }
+
+  if (!low.length) return { sent: false, claimed: [] as string[], reason: "queues_ok" };
+
+  const claimed: { id: string; category: string; queued: number; detail: string }[] = [];
+  for (const item of low) {
+    const { data, error } = await supabase
+      .from("daily_growth_queue_alerts")
+      .insert({
+        category: item.category,
+        alert_on: today,
+        queued_count: item.queued,
+        detail: item.detail.slice(0, 500),
+      })
+      .select("id")
+      .maybeSingle();
+    if (error) {
+      if (isDuplicateAlert(error)) continue;
+      await releaseQueueAlerts(supabase, claimed.map((row) => row.id));
+      console.error(`spool-daily-growth queue alert claim failed: ${error.message}`);
+      return {
+        sent: false,
+        error: error.message,
+        claimed: [] as string[],
+        released: claimed.length > 0,
+        hint: "Apply migration 20261109_daily_growth_queue_alerts.sql before alerts can be sent.",
+      };
+    }
+    if (data?.id) claimed.push({ ...item, id: String(data.id) });
+  }
+
+  if (!claimed.length) return { sent: false, claimed: [] as string[], reason: "already_alerted" };
+
+  const mail = buildLowQueueAlert({
+    today,
+    adminUrl: `${SITE_URL}/admin/blog/daily-growth`,
+    lowQueueDays: LOW_QUEUE_DAYS,
+    items: claimed.map((item) => ({
+      category: item.category,
+      label: CAT_LABEL[item.category] || item.category,
+      queued: item.queued,
+      detail: item.detail,
+    })),
+  });
+
+  try {
+    const res = await fetch(`${supabaseUrl.replace(/\/$/, "")}/functions/v1/send-email`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${serviceKey}`,
+        apikey: serviceKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        purpose: "daily_growth_alert",
+        notifyAdmins: true,
+        subject: mail.subject,
+        text: mail.text,
+        html: mail.html,
+      }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || body?.ok === false) {
+      throw new Error(body?.error || body?.message || `send-email ${res.status}`);
+    }
+    console.log(
+      `spool-daily-growth low-queue alert sent for ${claimed.map((item) => item.category).join(", ")}`
+    );
+    return {
+      sent: true,
+      claimed: claimed.map((item) => item.category),
+      recipients: body.recipients || [],
+    };
+  } catch (e) {
+    const message = String((e as Error)?.message || e);
+    console.error(`spool-daily-growth low-queue alert failed: ${message}`);
+    await releaseQueueAlerts(supabase, claimed.map((row) => row.id));
+    return {
+      sent: false,
+      error: message,
+      claimed: claimed.map((item) => item.category),
+      released: true,
+    };
+  }
+}
+
+async function noteRunIssues(
+  supabase: SupabaseClient,
+  runId: unknown,
+  notes: string[]
+) {
+  const extra = notes.map((note) => note.trim()).filter(Boolean);
+  if (!runId || !extra.length) return;
+  const { data, error } = await supabase
+    .from("daily_growth_runs")
+    .select("error")
+    .eq("id", runId)
+    .maybeSingle();
+  if (error) {
+    console.error(`spool-daily-growth could not read run note: ${error.message}`);
+    return;
+  }
+  const prev = String(data?.error || "").trim();
+  const addition = extra.join("; ");
+  if (prev.includes(addition)) return;
+  const errorText = [prev, addition].filter(Boolean).join(" | ").slice(0, 500);
+  if (errorText === prev) return;
+  const updated = await supabase.from("daily_growth_runs").update({ error: errorText }).eq("id", runId);
+  if (updated.error) console.error(`spool-daily-growth could not save run note: ${updated.error.message}`);
 }
 
 async function enabledCategories(supabase: SupabaseClient): Promise<string[]> {
@@ -263,59 +422,133 @@ async function enabledCategories(supabase: SupabaseClient): Promise<string[]> {
   return ["trait", "prophecy", "fact", "riddle"];
 }
 
-function buildDigest(items: Record<string, unknown>[], runDate: string) {
-  const lines: string[] = [
-    `FFIEMC Daily Growth — ${runDate}`,
-    "",
-    "Here is today's spiritual growth content. Read, meditate, and share with someone.",
-    "",
-  ];
-  const blocks: string[] = [];
+async function probeGrowthImage(url: string): Promise<{ ok: boolean; contentType: string }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    let res = await fetch(url, { method: "HEAD", signal: ctrl.signal, redirect: "follow" });
+    if (!res.ok || res.status === 405 || res.status === 501) {
+      res = await fetch(url, {
+        method: "GET",
+        headers: { Range: "bytes=0-1023" },
+        signal: ctrl.signal,
+        redirect: "follow",
+      });
+    }
+    const contentType = res.headers.get("content-type") || "";
+    const ok = res.ok || res.status === 206;
+    try {
+      await res.body?.cancel();
+    } catch {
+      /* the probe only needed the headers */
+    }
+    return { ok, contentType };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
-  for (const item of items) {
-    const cat = String(item.category || "");
-    const label = CAT_LABEL[cat] || "Daily Growth";
-    const title = String(item.title || "");
-    const body = stripHtml(String(item.body || "")).slice(0, 280);
-    const scripture = String(item.scripture_ref || "");
-    lines.push(`• ${label}: ${title}`);
-    if (body) lines.push(`  ${body}`);
-    if (scripture) lines.push(`  Scripture: ${scripture}`);
-    if (cat === "riddle") lines.push("  (Answer on the website)");
-    lines.push("");
+/** Today's image, or empty when it is missing or does not load in time. */
+async function loadGrowthEmailImage(supabase: SupabaseClient, runDate: string): Promise<string> {
+  if (!runDate) return "";
+  try {
+    const { data, error } = await supabase
+      .from("daily_growth_images")
+      .select("image_url")
+      .eq("image_date", runDate)
+      .maybeSingle();
+    if (error) {
+      console.error(`spool-daily-growth image lookup skipped: ${error.message}`);
+      return "";
+    }
+    const candidate = safeGrowthImageUrl(String(data?.image_url || ""));
+    if (!candidate) return "";
+    const probe = await probeGrowthImage(candidate);
+    const url = resolveGrowthEmailImage({
+      imageUrl: candidate,
+      probeOk: probe.ok,
+      contentType: probe.contentType,
+    });
+    if (!url) console.error(`spool-daily-growth image skipped for ${runDate}: not an image or failed to load`);
+    return url;
+  } catch (e) {
+    console.error(`spool-daily-growth image skipped: ${String((e as Error)?.message || e)}`);
+    return "";
+  }
+}
 
-    blocks.push(`
-      <tr><td style="padding:12px 0;border-bottom:1px solid #f3f4f6">
-        <p style="margin:0 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#b91c1c;font-weight:700">${label}</p>
-        <p style="margin:0 0 6px;font-size:16px;font-weight:700;color:#111">${escapeHtml(title)}</p>
-        <p style="margin:0 0 6px;font-size:14px;line-height:1.5;color:#374151">${escapeHtml(body)}</p>
-        ${scripture ? `<p style="margin:0;font-size:13px;color:#6b7280;font-style:italic">${escapeHtml(scripture)}</p>` : ""}
-        ${cat === "riddle" ? `<p style="margin:6px 0 0;font-size:12px;color:#9ca3af">Answer on the website</p>` : ""}
-      </td></tr>`);
+async function seedScheduledCategories(
+  supabase: SupabaseClient,
+  categories: string[],
+  tomorrow: string
+): Promise<AutofillResult> {
+  const created: string[] = [];
+  const errors: string[] = [];
+  const skipped: { category: string; reason: string }[] = [];
+  if (!categories.length) return { created, errors, skipped };
+
+  let history;
+  try {
+    history = rowsToHistory(await loadGrowthHistory(supabase), tomorrow);
+  } catch (e) {
+    const message = `Could not read publication history: ${String((e as Error)?.message || e)}`;
+    errors.push(message);
+    return { created, errors, skipped };
   }
 
-  lines.push(`Read more: ${BLOG_LINK}`);
-  lines.push("");
-  lines.push("— Fire-Fire International Evangelical Church");
-
-  const html = `<!DOCTYPE html><html><body style="margin:0;background:#f9fafb;font-family:Georgia,serif">
-  <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb">
-    <div style="background:#b91c1c;color:#fff;padding:20px 24px">
-      <p style="margin:0;font-size:12px;opacity:.9;letter-spacing:.08em;text-transform:uppercase">FFIEMC</p>
-      <h1 style="margin:6px 0 0;font-size:22px">Daily Growth</h1>
-      <p style="margin:6px 0 0;font-size:13px;opacity:.9">${escapeHtml(runDate)}</p>
-    </div>
-    <div style="padding:8px 24px 24px">
-      <p style="font-size:14px;color:#374151;line-height:1.5">Here is today's spiritual growth content. Read, meditate, and share with someone.</p>
-      <table width="100%" cellpadding="0" cellspacing="0">${blocks.join("")}</table>
-      <p style="margin:20px 0 0;text-align:center">
-        <a href="${BLOG_LINK}" style="display:inline-block;background:#b91c1c;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600">Open Daily Growth</a>
-      </p>
-    </div>
-  </div>
-  </body></html>`;
-
-  return { text: lines.join("\n"), html };
+  const dayIndex = lagosDayIndex() + 1;
+  for (const category of categories) {
+    if (!GROWTH_CATEGORIES.includes(category)) continue;
+    const { count: already, error: alreadyError } = await supabase
+      .from("daily_growth_items")
+      .select("id", { count: "exact", head: true })
+      .eq("category", category)
+      .eq("published_on", tomorrow)
+      .in("status", ["scheduled", "published"]);
+    if (alreadyError) {
+      errors.push(`${category}: ${alreadyError.message}`);
+      continue;
+    }
+    if ((already || 0) > 0) continue;
+    const seed = pickGrowthSeed({
+      category,
+      seeds: GROWTH_SEEDS,
+      history,
+      today: tomorrow,
+      dayIndex,
+    });
+    if (!seed) {
+      const reason = noEligibleSeedMessage(category);
+      errors.push(reason);
+      skipped.push({ category, reason });
+      continue;
+    }
+    try {
+      const verse = await fetchVerse(seed.scripture);
+      const body = `${seed.body}\n\n“${verse}”`;
+      const { error } = await supabase.from("daily_growth_items").insert({
+        category,
+        title: seed.title,
+        body,
+        scripture_ref: seed.scripture,
+        answer: seed.answer || "",
+        status: "scheduled",
+        published_on: tomorrow,
+        sort_order: 0,
+      });
+      if (error) throw error;
+      created.push(`${category}:${seed.title}`);
+      history.push({
+        title: seed.title,
+        scripture: seed.scripture,
+        publishedOn: tomorrow,
+      });
+      await delay(350);
+    } catch (e) {
+      errors.push(`${category}: ${String((e as Error)?.message || e)}`);
+    }
+  }
+  return { created, errors, skipped };
 }
 
 async function resendSend(
@@ -364,13 +597,108 @@ Deno.serve(async (req) => {
     const force = url.searchParams.get("force") === "1" || url.searchParams.get("force") === "true";
     const skipEmail = url.searchParams.get("skip_email") === "1" || url.searchParams.get("dry_run") === "1";
     const emailOnly = url.searchParams.get("email_only") === "1";
+    const scheduleNext = url.searchParams.get("schedule_next") === "1";
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabase = createClient(supabaseUrl, serviceKey);
 
-    let autofill: { created: string[]; errors: string[] } = { created: [], errors: [] };
+    // One-person catch-up send: ?email_only=1&to_member_id=<uuid>[&date=YYYY-MM-DD][&preview=1]
+    // Sends one edition to exactly one church member. Skips spooling, recipient claims,
+    // run stats and the feed log so nobody else is affected.
+    const toMemberId = (url.searchParams.get("to_member_id") || "").trim();
+    if (toMemberId) {
+      if (!emailOnly) return json({ error: "to_member_id requires email_only=1" }, 400);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(toMemberId)) {
+        return json({ error: "Invalid to_member_id" }, 400);
+      }
+      const dateParam = (url.searchParams.get("date") || "").trim();
+      if (dateParam && !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+        return json({ error: "Invalid date, expected YYYY-MM-DD" }, 400);
+      }
+      const preview = url.searchParams.get("preview") === "1";
+      const { data: members, error: memErr } = await supabase
+        .from("church_members")
+        .select("id, email, first_name, full_name")
+        .eq("id", toMemberId);
+      if (memErr) throw memErr;
+      const targets = (members || []).filter((m) => String(m.email || "").trim());
+      if (targets.length !== 1) {
+        return json({ error: "Expected exactly one recipient", matched: targets.length }, 400);
+      }
+      const target = targets[0];
+      const to = String(target.email).trim();
+      const { data: oneItems, error: itemsErr } = await supabase.rpc("list_daily_growth_published_on", {
+        p_date: dateParam || null,
+      });
+      if (itemsErr) throw itemsErr;
+      const oneList = (Array.isArray(oneItems) ? oneItems : []) as Record<string, unknown>[];
+      if (!oneList.length) return json({ error: "No published items for that date", date: dateParam || null }, 400);
+      const oneDate = String(oneList[0]?.published_on || dateParam);
+      const oneSubject = "FFIEMC Daily Growth — {{date}}".replace(/\{\{\s*date\s*\}\}/gi, oneDate);
+      const oneImage = await loadGrowthEmailImage(supabase, oneDate);
+      const oneSummary = {
+        recipients: [to],
+        member_id: target.id,
+        date: oneDate,
+        subject: oneSubject,
+        image_included: Boolean(oneImage),
+        items: oneList.map((i) => String(i.title || "")),
+      };
+      if (preview) return json({ ok: true, preview: true, ...oneSummary });
+      const resendApiKey = Deno.env.get("RESEND_API_KEY");
+      const fromEmail = Deno.env.get("FROM_EMAIL") || Deno.env.get("DIGEST_FROM_EMAIL");
+      if (!resendApiKey || !fromEmail) return json({ error: "Missing RESEND_API_KEY or FROM_EMAIL" }, 500);
+      const built = buildGrowthDigest({
+        items: oneList as { category?: string; title?: string; body?: string; scripture_ref?: string; answer?: string }[],
+        runDate: oneDate,
+        imageUrl: oneImage,
+        blogLink: BLOG_LINK,
+      });
+      const name = firstName(target as { first_name?: string; full_name?: string });
+      const personalText = `Dear ${name},\n\n${built.text}`;
+      const personalHtml = built.html.replace(
+        "Here is today's spiritual growth content.",
+        `Dear ${escapeHtml(name)}, here is today's spiritual growth content.`
+      );
+      const sent = await resendSend(resendApiKey, fromEmail, to, oneSubject, personalText, personalHtml);
+      return json({ ok: true, ...oneSummary, from: fromEmail, resend_id: sent?.id || null, at: new Date().toISOString() });
+    }
+
+    if (scheduleNext) {
+      const { data, error } = await supabase.rpc("schedule_next_daily_growth");
+      if (error) throw error;
+      const schedule = (data || {}) as Record<string, unknown>;
+      const tomorrow = String(schedule.run_date || addDaysISO(formatDayISO(new Date()), 1));
+      const missing = Array.isArray(schedule.missing) ? schedule.missing.map(String) : [];
+      let seeded: AutofillResult = { created: [], errors: [], skipped: [] };
+      if (!schedule.skipped && missing.length) {
+        seeded = await seedScheduledCategories(supabase, missing, tomorrow);
+      }
+      let queueAlert: Record<string, unknown> = { sent: false };
+      if (!schedule.skipped) {
+        try {
+          const cats = await enabledCategories(supabase);
+          queueAlert = await alertLowQueues(supabase, cats, seeded, supabaseUrl, serviceKey);
+        } catch (e) {
+          queueAlert = { sent: false, error: String((e as Error)?.message || e) };
+        }
+      }
+      return json({
+        ok: true,
+        schedule_next: true,
+        schedule,
+        seeded,
+        queue_alert: queueAlert,
+        emails_sent: 0,
+        skipped_email: true,
+        at: new Date().toISOString(),
+      });
+    }
+
+    let autofill: AutofillResult = { created: [], errors: [], skipped: [] };
     let spool: Record<string, unknown> = {};
+    let queueAlert: Record<string, unknown> = { sent: false };
 
     if (!emailOnly) {
       const cats = await enabledCategories(supabase);
@@ -379,6 +707,16 @@ Deno.serve(async (req) => {
       const { data, error } = await supabase.rpc("spool_daily_growth", { p_force: force });
       if (error) throw error;
       spool = (data || {}) as Record<string, unknown>;
+
+      if (String(spool.reason || "") !== "disabled") {
+        try {
+          queueAlert = await alertLowQueues(supabase, cats, autofill, supabaseUrl, serviceKey);
+        } catch (e) {
+          const message = String((e as Error)?.message || e);
+          queueAlert = { sent: false, error: message };
+          console.error(`spool-daily-growth queue alert: ${message}`);
+        }
+      }
     } else {
       const { data: items, error } = await supabase.rpc("list_daily_growth_published_on", { p_date: null });
       if (error) throw error;
@@ -396,6 +734,7 @@ Deno.serve(async (req) => {
     const items = Array.isArray(spool.items) ? (spool.items as Record<string, unknown>[]) : [];
     const runDate = String(spool.run_date || "");
     const emailEnabled = Boolean(spool.email_enabled);
+    let imageIncluded = false;
     let emailsSent = 0;
     let emailsFailed = 0;
     let emailHeld = false;
@@ -420,7 +759,14 @@ Deno.serve(async (req) => {
         }
         const tpl = String(spool.subject_template || "FFIEMC Daily Growth — {{date}}");
         const subject = tpl.replace(/\{\{\s*date\s*\}\}/gi, runDate);
-        const { text, html } = buildDigest(items, runDate);
+        const imageUrl = await loadGrowthEmailImage(supabase, runDate);
+        imageIncluded = Boolean(imageUrl);
+        const { text, html } = buildGrowthDigest({
+          items: items as { category?: string; title?: string; body?: string; scripture_ref?: string; answer?: string }[],
+          runDate,
+          imageUrl,
+          blogLink: BLOG_LINK,
+        });
 
         for (const row of list) {
           const to = String((row as { email?: string }).email || "").trim();
@@ -471,10 +817,24 @@ Deno.serve(async (req) => {
       }
     }
 
+    const runNotes = [
+      ...autofill.errors,
+      queueAlert.error ? `Queue alert: ${queueAlert.error}` : "",
+    ];
+    await noteRunIssues(supabase, spool.run_id, runNotes);
+
+    const responseItems = items.map((item) => {
+      const copy = { ...item };
+      delete copy.answer;
+      return copy;
+    });
+
     return json({
       ok: true,
       autofill,
-      spool,
+      spool: { ...spool, items: responseItems },
+      queue_alert: queueAlert,
+      image_included: imageIncluded,
       emails_sent: emailsSent,
       emails_failed: emailsFailed,
       email_errors: emailErrors,
