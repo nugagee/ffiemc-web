@@ -9,6 +9,7 @@ import {
   describeAllocationLines,
   isMissingDatabaseFunction,
   paymentMonthChoices,
+  registrationFieldMessages,
   validateMediaTeamRegistration,
   validateSplitAllocations,
 } from "../lib/mediaContributions";
@@ -131,6 +132,14 @@ export default function MediaContributionSubmitPage() {
     if (!useCustom || typed.length < 2) return null;
     return members.find((member) => String(member.full_name || "").trim().toLowerCase() === typed) || null;
   }, [useCustom, customName, members]);
+  const registrationFields = useCustom
+    ? registrationFieldMessages({
+      full_name: customName,
+      email: joinEmail,
+      phone: joinPhone,
+      role_label: joinRole,
+    })
+    : { name: "", email: "", phone: "", role: "" };
   const registrationErrors = useCustom
     ? validateMediaTeamRegistration({
       full_name: customName,
@@ -441,7 +450,9 @@ export default function MediaContributionSubmitPage() {
                         value={customName}
                         onChange={(e) => setCustomName(e.target.value)}
                         placeholder="Full name"
+                        aria-invalid={Boolean(registrationFields.name)}
                       />
+                      {registrationFields.name ? <p className="text-xs text-amber-800">{registrationFields.name}</p> : null}
                       {listedMember && (
                         <div className="rounded-lg bg-white border border-amber-200 px-3 py-2 text-sm text-amber-900">
                           <p>{listedMember.full_name} is already on the team.</p>
@@ -469,7 +480,9 @@ export default function MediaContributionSubmitPage() {
                           onChange={(e) => setJoinEmail(e.target.value)}
                           placeholder="you@email.com"
                           autoComplete="email"
+                          aria-invalid={Boolean(registrationFields.email)}
                         />
+                        {registrationFields.email ? <p className="text-xs text-amber-800">{registrationFields.email}</p> : null}
                       </div>
                       <div className="space-y-2">
                         <Label htmlFor="joinPhone">Phone *</Label>
@@ -481,7 +494,9 @@ export default function MediaContributionSubmitPage() {
                           onChange={(e) => setJoinPhone(e.target.value)}
                           placeholder="080…"
                           autoComplete="tel"
+                          aria-invalid={Boolean(registrationFields.phone)}
                         />
+                        {registrationFields.phone ? <p className="text-xs text-amber-800">{registrationFields.phone}</p> : null}
                       </div>
                     </div>
                     <div className="space-y-2">
@@ -491,8 +506,9 @@ export default function MediaContributionSubmitPage() {
                         value={joinRole}
                         onChange={(e) => setJoinRole(e.target.value)}
                         placeholder="Team member"
+                        aria-invalid={Boolean(registrationFields.role)}
                       />
-                      <p className="text-xs text-gray-500">Leave this as Team member unless you have a specific role.</p>
+                      {registrationFields.role ? <p className="text-xs text-amber-800">{registrationFields.role}</p> : <p className="text-xs text-gray-500">Leave this as Team member unless you have a specific role.</p>}
                     </div>
                   </div>
                 )}

@@ -256,6 +256,18 @@ export function validateMediaTeamRegistration(form = {}) {
   return errors;
 }
 
+/** One message per registration field, for the hint under that input. */
+export function registrationFieldMessages(form = {}) {
+  const errors = validateMediaTeamRegistration(form);
+  const pick = (pattern) => errors.find((message) => pattern.test(message)) || "";
+  return {
+    name: pick(/name/i),
+    email: pick(/email/i),
+    phone: pick(/phone/i),
+    role: pick(/role/i),
+  };
+}
+
 const MONTH_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function allocationPayload(row) {

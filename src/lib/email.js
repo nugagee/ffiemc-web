@@ -1298,6 +1298,174 @@ export async function sendMediaContributionSubmissionEmail({
   });
 }
 
+export async function sendDepartmentContributionEmails({
+  departmentName,
+  fullName,
+  email = "",
+  phone = "",
+  amount,
+  paymentDate = "",
+  note = "",
+  receiptUrl = "",
+  allocations = [],
+  registered = false,
+  monthSlug = "",
+  departmentSlug = "",
+  adminEmail,
+  secondaryEmails,
+  adminEmails,
+}) {
+  const lines = describeAllocationLines(allocations);
+  const money = `₦${Number(amount || 0).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
+  const applied = lines.length ? lines.join("\n") : "—";
+  const origin = typeof window !== "undefined" ? window.location.origin : SITE_URL;
+  const auditUrl = `${origin}/admin/utilities/department-contributions`;
+  const reportUrl = departmentSlug && monthSlug ? `${origin}/contribute/${departmentSlug}/${monthSlug}/report` : "";
+  const paidOn = paymentDate
+    ? new Date(`${paymentDate}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+    : "—";
+  const team = departmentName || "Department";
+  const first = String(fullName || "").trim().split(/\s+/)[0] || "Friend";
+  const welcome = registered
+    ? `Dear ${first},\n\nWelcome to the ${team} contribution list at ${FROM_DISPLAY}.\n\nYour name is saved, so next time you select it from the list instead of typing it.\n\nName: ${fullName}\nEmail: ${email || "—"}\nPhone: ${phone || "—"}\n\nThank you for serving with us.\n\nWith warm regards,\n${team}\n${FROM_DISPLAY}`
+    : "";
+  const payerText =
+    `Dear ${first},\n\nThank you. We have recorded your ${team} contribution of ${money}.\n\nPayment date: ${paidOn}\nApplied to:\n${applied}\n` +
+    (note ? `Note: ${note}\n` : "") +
+    `\nPlease keep this email for your records.\n\nWith warm regards,\n${team}\n${FROM_DISPLAY}`;
+  const adminText =
+    `A ${team} contribution was submitted.\n\n` +
+    (registered ? `New person registered with this payment.\nEmail: ${email || "—"}\nPhone: ${phone || "—"}\n\n` : "") +
+    `Name: ${fullName}\nTotal sent: ${money}\nPayment date: ${paidOn}\nApplied to:\n${applied}\n` +
+    `Note: ${note || "—"}\nReceipt: ${receiptUrl || "Not attached"}\n` +
+    (reportUrl ? `Report: ${reportUrl}\n` : "") +
+    `Admin: ${auditUrl}\n`;
+  const payer = String(email || "").trim();
+
+  if (registered && payer && welcome) {
+    try {
+      await sendViaSupabaseEmail({
+        purpose: "media_contribution",
+        to: payer,
+        notifyAdmins: false,
+        subject: `Welcome to ${team}`,
+        text: welcome,
+        html: brandedEmailHtml({ title: `Welcome to ${team}`, bodyText: welcome }),
+        replyTo: DEFAULT_ADMIN_EMAIL,
+      });
+    } catch (err) {
+      console.warn("Department welcome email failed:", err.message);
+    }
+  }
+
+  return sendViaSupabaseEmail({
+    purpose: "media_contribution",
+    notifyAdmins: true,
+    adminEmail,
+    secondaryEmails,
+    adminEmails,
+    subject: `${team} contribution — ${fullName}`,
+    text: adminText,
+    html: brandedEmailHtml({
+      title: `${team} contribution received`,
+      bodyHtml: fieldsTable([
+        ["Department", team],
+        ...(registered ? [["New person", "Yes"], ["Email", email], ["Phone", phone]] : []),
+        ["Name", fullName],
+        ["Total sent", money],
+        ["Payment date", paidOn],
+        ["Applied to", applied],
+        ["Note", note],
+        ["Receipt", receiptUrl || "Not attached"],
+        ["Report", reportUrl],
+        ["Admin", auditUrl],
+      ]),
+    }),
+    replyTo: payer || DEFAULT_ADMIN_EMAIL,
+    confirm: payer
+      ? {
+          to: payer,
+          subject: `Payment recorded — ${money}`,
+          text: payerText,
+          html: brandedEmailHtml({ title: "Your contribution was recorded", bodyText: payerText }),
+        }
+      : undefined,
+  });
+}
+
+export async function sendDepartmentPaymentUpdatedEmail({
+  departmentName,
+  fullName,
+  email = "",
+  amount,
+  previousAmount,
+  paymentDate = "",
+  monthLabel = "",
+  note = "",
+  departmentSlug = "",
+  monthSlug = "",
+  adminEmail,
+  secondaryEmails,
+  adminEmails,
+}) {
+  const money = `₦${Number(amount || 0).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
+  const was = previousAmount != null
+    ? `₦${Number(previousAmount).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`
+    : "";
+  const team = departmentName || "Department";
+  const first = String(fullName || "").trim().split(/\s+/)[0] || "Friend";
+  const paidOn = paymentDate
+    ? new Date(`${String(paymentDate).slice(0, 10)}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+    : "—";
+  const origin = typeof window !== "undefined" ? window.location.origin : SITE_URL;
+  const memberText =
+    `Dear ${first},\n\n` +
+    `Your ${team} contribution was updated.\n\n` +
+    `Month: ${monthLabel || "—"}\nAmount now: ${money}\n` +
+    (was ? `Previous amount: ${was}\n` : "") +
+    `Payment date: ${paidOn}\n` +
+    (note ? `Note: ${note}\n` : "") +
+    `\nPlease keep this email for your records.\n\nWith warm regards,\n${team}\n${FROM_DISPLAY}`;
+  const adminText =
+    `A ${team} payment was edited.\n\nName: ${fullName}\nMonth: ${monthLabel || "—"}\nAmount: ${money}\n` +
+    (was ? `Previously: ${was}\n` : "") +
+    `Payment date: ${paidOn}\nNote: ${note || "—"}\n` +
+    (departmentSlug && monthSlug ? `Public page: ${origin}/contribute/${departmentSlug}/${monthSlug}\n` : "") +
+    `Admin: ${origin}/admin/utilities/department-contributions\n`;
+  const payer = String(email || "").trim();
+
+  return sendViaSupabaseEmail({
+    purpose: "media_contribution",
+    notifyAdmins: true,
+    adminEmail,
+    secondaryEmails,
+    adminEmails,
+    subject: `${team} payment updated — ${fullName}`,
+    text: adminText,
+    html: brandedEmailHtml({
+      title: `${team} payment updated`,
+      bodyHtml: fieldsTable([
+        ["Department", team],
+        ["Name", fullName],
+        ["Month", monthLabel],
+        ["Amount", money],
+        ["Previously", was],
+        ["Payment date", paidOn],
+        ["Note", note],
+      ]),
+    }),
+    replyTo: payer || DEFAULT_ADMIN_EMAIL,
+    confirm: payer
+      ? {
+          to: payer,
+          subject: `Your ${team} payment was updated`,
+          text: memberText,
+          html: brandedEmailHtml({ title: "Your payment was updated", bodyText: memberText }),
+        }
+      : undefined,
+  });
+}
+
 export async function sendExperienceSurveySubmissionEmail({
   surveyId,
   name = "",

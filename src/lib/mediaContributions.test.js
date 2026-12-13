@@ -5,6 +5,7 @@ import {
   splitAmountEvenly,
   paymentMonthChoices,
   validateContributionPayment,
+  registrationFieldMessages,
   validateMediaTeamRegistration,
   validateSplitAllocations,
 } from "./mediaContributions";
@@ -117,6 +118,17 @@ describe("media team self registration", () => {
       "Enter a valid email address",
       "Enter a phone number",
     ]);
+    expect(registrationFieldMessages({
+      full_name: "A",
+      email: "not-an-email",
+      phone: "12",
+      role_label: "",
+    })).toEqual({
+      name: "Enter your full name",
+      email: "Enter a valid email address",
+      phone: "Enter a phone number",
+      role: "",
+    });
   });
 });
 

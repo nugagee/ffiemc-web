@@ -10,32 +10,47 @@ const GROUP_COPY = {
   future: { title: "Upcoming months", hint: "Pay up to three months ahead" },
 };
 
-function MonthCard({ month, selected, disabled, onToggle }) {
+const TONES = {
+  red: { selected: "border-red-600 ring-red-100", hover: "hover:border-red-200", link: "text-red-700", badge: "bg-red-600" },
+  amber: { selected: "border-amber-600 ring-amber-100", hover: "hover:border-amber-200", link: "text-amber-700", badge: "bg-amber-600" },
+  emerald: { selected: "border-emerald-600 ring-emerald-100", hover: "hover:border-emerald-200", link: "text-emerald-700", badge: "bg-emerald-600" },
+  sky: { selected: "border-sky-600 ring-sky-100", hover: "hover:border-sky-200", link: "text-sky-700", badge: "bg-sky-600" },
+  violet: { selected: "border-violet-600 ring-violet-100", hover: "hover:border-violet-200", link: "text-violet-700", badge: "bg-violet-600" },
+};
+
+function MonthCard({ month, selected, disabled, onToggle, tone }) {
   return (
     <button
       type="button"
       disabled={disabled}
       aria-pressed={selected}
       onClick={() => onToggle(month.id)}
-      className={`rounded-2xl border px-3 py-3 text-left transition disabled:opacity-50 ${
+      className={`rounded-2xl border px-3 py-3 text-left transition duration-200 disabled:opacity-50 ${
         selected
-          ? "border-red-600 bg-white shadow-md ring-2 ring-red-100"
-          : "border-gray-200 bg-white hover:border-red-200"
+          ? `${tone.selected} bg-white shadow-md ring-2`
+          : `border-gray-200 bg-white ${tone.hover}`
       } ${month.paid && !selected ? "border-emerald-200 bg-emerald-50/70" : ""}`}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
         <span className="text-[10px] uppercase tracking-[0.14em] text-gray-400">
           {month.relation === "past" ? "Past" : month.relation === "future" ? "Upcoming" : "This page"}
         </span>
-        {month.paid ? (
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
-            <CheckCircle2 className="h-3 w-3" /> Paid
-          </span>
-        ) : (
-          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800">
-            Due
-          </span>
-        )}
+        <span className="flex flex-wrap justify-end gap-1">
+          {selected ? (
+            <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white ${tone.badge}`}>
+              <CheckCircle2 className="h-3 w-3" /> Selected
+            </span>
+          ) : null}
+          {month.paid ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
+              <CheckCircle2 className="h-3 w-3" /> Paid
+            </span>
+          ) : (
+            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800">
+              Due
+            </span>
+          )}
+        </span>
       </div>
       <p className="mt-2 font-semibold text-gray-900">{month.label}</p>
       {month.paid && month.amount != null ? (
@@ -59,7 +74,9 @@ export function ContributionMonthSplit({
   amounts = {},
   onAmountChange,
   disabled = false,
+  tone = "red",
 }) {
+  const colors = TONES[tone] || TONES.red;
   const selected = months
     .filter((month) => selectedIds.includes(month.id))
     .sort((a, b) => Number(a.year) - Number(b.year) || Number(a.month) - Number(b.month));
@@ -124,6 +141,7 @@ export function ContributionMonthSplit({
                     selected={selectedIds.includes(month.id)}
                     disabled={disabled}
                     onToggle={onToggle}
+                    tone={colors}
                   />
                 ))}
               </div>
@@ -138,7 +156,7 @@ export function ContributionMonthSplit({
             <p className="text-sm font-semibold text-gray-900">Divide the total</p>
             <button
               type="button"
-              className="text-xs font-semibold text-red-700 hover:underline disabled:opacity-50"
+              className={`text-xs font-semibold hover:underline disabled:opacity-50 ${colors.link}`}
               disabled={disabled || selected.length < 2 || !(Number(total) > 0)}
               onClick={splitEvenly}
             >

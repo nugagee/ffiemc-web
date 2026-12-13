@@ -82,9 +82,12 @@ import TextToolsPage from "../pages/admin/utilities/TextToolsPage";
 import CompanionBotPage from "../pages/admin/utilities/CompanionBotPage";
 import CompanionUsagePage from "../pages/admin/utilities/CompanionUsagePage";
 import MediaContributionsPage from "../pages/admin/utilities/MediaContributionsPage";
+import DepartmentContributionsPage from "../pages/admin/utilities/DepartmentContributionsPage";
 import { MeetingJoinPage } from "../pages/MeetingJoinPage";
 import MediaContributionSubmitPage from "../pages/MediaContributionSubmitPage";
 import MediaContributionReportPage from "../pages/MediaContributionReportPage";
+import DepartmentContributionSubmitPage from "../pages/DepartmentContributionSubmitPage";
+import DepartmentContributionReportPage from "../pages/DepartmentContributionReportPage";
 import AnnouncementsPanel from "../components/admin/AnnouncementsPanel";
 import BannerAnalyticsPage from "../components/admin/BannerAnalyticsPage";
 import FacebookLiveAnalyticsPage from "../components/admin/FacebookLiveAnalyticsPage";
@@ -163,6 +166,8 @@ const AllPages = () => (
             <Route path="/volunteer/:slug" element={<VolunteerRegisterPage />} />
             <Route path="/contribute/media/:slug" element={<MediaContributionSubmitPage />} />
             <Route path="/contribute/media/:slug/report" element={<MediaContributionReportPage />} />
+            <Route path="/contribute/:departmentSlug/:monthSlug" element={<DepartmentContributionSubmitPage />} />
+            <Route path="/contribute/:departmentSlug/:monthSlug/report" element={<DepartmentContributionReportPage />} />
             <Route path="/meeting/:id" element={<MeetingJoinPage />} />
             <Route path="/login" element={<Login />} />
             <Route
@@ -490,6 +495,14 @@ const AllPages = () => (
                 element={
                   <RequirePermission feature="social_media_contributions">
                     <MediaContributionsPage />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="utilities/department-contributions"
+                element={
+                  <RequirePermission feature="department_contributions">
+                    <DepartmentContributionsPage />
                   </RequirePermission>
                 }
               />

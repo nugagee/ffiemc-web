@@ -15,9 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { authApi, formatApiError } from "../../../lib/api";
-import { sendContributionPaymentUpdatedEmail, sendMediaContributionSubmissionEmail } from "../../../lib/email";
 import { useAuth } from "../../../context/AuthContext";
-import { useSettings } from "../../../context/SettingsContext";
 import { PageToolbar } from "../../../components/admin/PageToolbar";
 import { Button } from "../../../components/ui/button";
 import { Input } from "../../../components/ui/input";
@@ -103,7 +101,6 @@ function buildShareText(detail) {
 
 export default function MediaContributionsPage() {
   const { can } = useAuth();
-  const { settings } = useSettings();
   const canEdit = can("social_media_contributions", "edit");
   const canDelete = can("social_media_contributions", "delete");
   const { confirm, dialog: confirmDialog } = useConfirmDialog();
@@ -455,30 +452,6 @@ export default function MediaContributionsPage() {
     });
   }, [adminMonthChoices, editingContribution]);
 
-  const reportPaymentEmail = (result) => {
-    const memberSent = Boolean(result?.memberSent);
-    const adminSent = Boolean(result?.adminSent);
-    if (memberSent && adminSent) {
-      toast.success("Update confirmation sent to the member and the admin");
-      return;
-    }
-    if (adminSent && result?.memberReason === "no_email") {
-      toast.warning("Admin notified. This member has no email on file, so they were not emailed.");
-      return;
-    }
-    if (memberSent && !adminSent) {
-      toast.success("Confirmation sent to the member");
-      toast.error("The admin notification could not be sent. The payment update was saved.");
-      return;
-    }
-    if (!memberSent && adminSent) {
-      toast.success("Admin notified");
-      toast.error("The member confirmation could not be sent. The payment update was saved.");
-      return;
-    }
-    toast.error("Payment saved, but the confirmation emails could not be sent.");
-  };
-
   const saveContribution = async () => {
     if (editingContribution) {
       const monthId = contribForm.month_id || selectedMonthId;
@@ -489,9 +462,8 @@ export default function MediaContributionsPage() {
         return;
       }
       setContribSaving(true);
-      let saved;
       try {
-        saved = await authApi.upsertMediaContribution(
+        await authApi.upsertMediaContribution(
           editingContribution.id,
           buildContributionUpsertData(
             { ...contribForm, month_id: monthId },
@@ -508,12 +480,6 @@ export default function MediaContributionsPage() {
       setContribForm(emptyContribForm());
       setReceiptName("");
       setContribSaving(false);
-      try {
-        const mailed = await sendContributionPaymentUpdatedEmail(saved?.id || editingContribution.id);
-        reportPaymentEmail(mailed);
-      } catch (err) {
-        toast.error(`Payment saved, but the confirmation email failed: ${formatApiError(err.message)}`);
-      }
       try {
         await invalidateAnalytics();
         await Promise.all([loadMonths(), loadDetail(selectedMonthId || monthId)]);
@@ -533,13 +499,12 @@ export default function MediaContributionsPage() {
       return;
     }
     setContribSaving(true);
-    let saved;
     try {
       if (!splitSupported && !(rows.length === 1 && rows[0].monthId === selectedMonthId)) {
         throw new Error("Splitting a payment across months needs the latest database update.");
       }
       if (splitSupported) {
-        saved = await authApi.recordMediaContributionSplit({
+        await authApi.recordMediaContributionSplit({
           team_member_id: contribForm.team_member_id || null,
           full_name: contribForm.full_name || "",
           total: Number(contribForm.amount),
@@ -549,27 +514,13 @@ export default function MediaContributionsPage() {
           allocations: rows.map((row) => allocationPayload(row)),
         });
       } else {
-        saved = await authApi.upsertMediaContribution(
+        await authApi.upsertMediaContribution(
           null,
           buildContributionUpsertData(
             { ...contribForm, month_id: selectedMonthId },
             { editing: false }
           )
         );
-        saved = {
-          ...saved,
-          full_name: saved.full_name || contribForm.full_name,
-          total: saved.amount,
-          payment_date: saved.payment_date || contribForm.payment_date,
-          receipt_url: saved.receipt_url || contribForm.receipt_url,
-          note: saved.note || contribForm.note,
-          allocations: [{
-            month_label: anchorMonth?.label || "",
-            month_slug: anchorMonth?.slug || "",
-            amount: saved.amount,
-            action: "recorded",
-          }],
-        };
       }
     } catch (err) {
       toast.error(formatApiError(err.message));
@@ -578,7 +529,6 @@ export default function MediaContributionsPage() {
     }
 
     toast.success("Contribution recorded");
-    const allocations = saved?.allocations || [];
     closeContribDialog();
     setContribForm(emptyContribForm());
     setReceiptName("");
@@ -586,24 +536,6 @@ export default function MediaContributionsPage() {
     setContribAmounts({});
     contribIdentity.current = "";
     setContribSaving(false);
-    try {
-      await sendMediaContributionSubmissionEmail({
-        fullName: saved.full_name,
-        amount: saved.total || saved.amount,
-        monthLabel: allocations.map((row) => row.month_label).filter(Boolean).join(", ") || anchorMonth?.label,
-        note: saved.note || contribForm.note,
-        receiptUrl: saved.receipt_url || contribForm.receipt_url,
-        paymentDate: saved.payment_date || contribForm.payment_date,
-        monthSlug: allocations[0]?.month_slug || anchorMonth?.slug || "",
-        allocations,
-        adminEmail: settings.notificationEmail,
-        secondaryEmails: settings.secondaryNotificationEmails,
-        emailSubjects: settings.emailSubjects,
-      });
-      toast.success("Notification sent to the church email list");
-    } catch (err) {
-      toast.error(`Payment saved, but the confirmation email failed: ${formatApiError(err.message)}`);
-    }
     try {
       await invalidateAnalytics();
       await Promise.all([loadMonths(), loadDetail(selectedMonthId)]);
@@ -652,6 +584,17 @@ export default function MediaContributionsPage() {
       toast.success(ok);
     } catch {
       toast.error("Could not copy");
+    }
+  };
+
+  const copyMonthReport = async (monthRow) => {
+    try {
+      const data = detail?.month?.id === monthRow.id ? detail : await authApi.getMediaContributionMonth(monthRow.id);
+      const text = buildShareText(data);
+      if (!text) return;
+      await copyText(text, "WhatsApp report copied");
+    } catch (err) {
+      toast.error(formatApiError(err.message) || "Could not copy the report");
     }
   };
 
@@ -824,6 +767,14 @@ export default function MediaContributionsPage() {
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Button size="sm" className="bg-red-600 hover:bg-red-700" onClick={() => openMonthWorkspace(m.id)}>
                     Open audit
+                  </Button>
+                  <Button size="sm" variant="outline" asChild>
+                    <a href={`/contribute/media/${m.slug}/report`} target="_blank" rel="noreferrer">
+                      <ExternalLink className="h-3.5 w-3.5 mr-1" /> Report
+                    </a>
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => copyMonthReport(m)}>
+                    <Share2 className="h-3.5 w-3.5 mr-1" /> WhatsApp
                   </Button>
                   <Button
                     size="sm"

@@ -1182,6 +1182,89 @@ export const authApi = {
       p_token: getAdminToken(),
       p_data: data || {},
     }),
+  listContributionDepartments: () =>
+    rpc("admin_list_contribution_departments", { p_token: getAdminToken() }),
+  upsertContributionDepartment: (id, data) =>
+    rpc("admin_upsert_contribution_department", {
+      p_token: getAdminToken(),
+      p_id: id || null,
+      p_data: data || {},
+    }),
+  upsertDepartmentContributionMonth: (id, data) =>
+    rpc("admin_upsert_department_contribution_month", {
+      p_token: getAdminToken(),
+      p_id: id || null,
+      p_data: data || {},
+    }),
+  getDepartmentContributionWorkspace: (id) =>
+    rpc("admin_get_department_contribution_workspace", { p_token: getAdminToken(), p_id: id }),
+  recordDepartmentContributionSplit: (data) =>
+    rpc("admin_record_department_contribution_split", { p_token: getAdminToken(), p_data: data || {} }),
+  deleteDepartmentContribution: (id) =>
+    rpc("admin_delete_department_contribution", { p_token: getAdminToken(), p_id: id }),
+  upsertDepartmentContribution: (id, data) =>
+    rpc("admin_upsert_department_contribution", {
+      p_token: getAdminToken(),
+      p_id: id,
+      p_data: data || {},
+    }),
+  getDepartmentContributionAnalytics: (id) =>
+    rpc("admin_department_contribution_analytics", { p_token: getAdminToken(), p_id: id }),
+  upsertDepartmentCommitment: (id, data) =>
+    rpc("admin_upsert_department_commitment", {
+      p_token: getAdminToken(),
+      p_id: id || null,
+      p_data: data || {},
+    }),
+  deleteDepartmentCommitment: (id) =>
+    rpc("admin_delete_department_commitment", { p_token: getAdminToken(), p_id: id }),
+  upsertDepartmentRosterMember: (departmentId, id, data) =>
+    rpc("admin_upsert_department_roster", {
+      p_token: getAdminToken(),
+      p_department_id: departmentId,
+      p_id: id || null,
+      p_data: data || {},
+    }),
+  deleteDepartmentRosterMember: (id) =>
+    rpc("admin_delete_department_roster", { p_token: getAdminToken(), p_id: id }),
+  getPublicDepartmentContributionMonth: (departmentSlug, monthSlug) =>
+    rpc("public_get_department_contribution_month", {
+      p_department_slug: departmentSlug,
+      p_month_slug: monthSlug,
+    }),
+  getPublicDepartmentPaymentCalendar: ({ departmentSlug, monthSlug, rosterId = null }) =>
+    rpc("public_department_payment_calendar", {
+      p_department_slug: departmentSlug,
+      p_month_slug: monthSlug,
+      p_roster_id: rosterId || null,
+    }),
+  submitDepartmentContributionSplit: ({
+    departmentSlug,
+    monthSlug,
+    rosterId = null,
+    total,
+    note = "",
+    receiptUrl = "",
+    paymentDate = null,
+    allocations = [],
+    register = null,
+  }) =>
+    rpc("submit_department_contribution_split", {
+      p_department_slug: departmentSlug,
+      p_month_slug: monthSlug,
+      p_roster_id: rosterId || null,
+      p_total: total,
+      p_note: note || "",
+      p_receipt_url: receiptUrl || "",
+      p_payment_date: paymentDate || null,
+      p_allocations: allocations,
+      p_register: register,
+    }),
+  getPublicDepartmentContributionReport: (departmentSlug, monthSlug) =>
+    rpc("public_get_department_contribution_report", {
+      p_department_slug: departmentSlug,
+      p_month_slug: monthSlug,
+    }),
   submitMediaContribution: ({
     slug,
     teamMemberId = null,
