@@ -1,4 +1,13 @@
-import { buildContributionUpsertData, validateContributionPayment } from "./mediaContributions";
+import {
+  allocationRemainder,
+  buildContributionUpsertData,
+  describeAllocationLines,
+  splitAmountEvenly,
+  paymentMonthChoices,
+  validateContributionPayment,
+  validateMediaTeamRegistration,
+  validateSplitAllocations,
+} from "./mediaContributions";
 
 describe("contribution payment validation", () => {
   const valid = {
@@ -87,5 +96,84 @@ describe("contribution upsert payload", () => {
     expect(cleared.payment_date).toBeUndefined();
     expect(cleared.note).toBe("October dues");
     expect(cleared.receipt_url).toBe("https://example.com/receipt.pdf");
+  });
+});
+
+describe("media team self registration", () => {
+  test("requires a name, a real email, and a phone number", () => {
+    expect(validateMediaTeamRegistration({
+      full_name: "Ada Okonkwo",
+      email: "ada@example.com",
+      phone: "08012345678",
+      role_label: "Editor",
+    })).toEqual([]);
+    expect(validateMediaTeamRegistration({
+      full_name: "A",
+      email: "not-an-email",
+      phone: "12",
+      role_label: "",
+    })).toEqual([
+      "Enter your full name",
+      "Enter a valid email address",
+      "Enter a phone number",
+    ]);
+  });
+});
+
+describe("split payments across months", () => {
+  test("splits a total into parts that add back exactly", () => {
+    expect(splitAmountEvenly(6000, 3)).toEqual([2000, 2000, 2000]);
+    expect(splitAmountEvenly(100, 3)).toEqual([33.34, 33.33, 33.33]);
+    expect(allocationRemainder(6000, [2000, 1500, 2500])).toBe(0);
+    expect(allocationRemainder(6000, [2000])).toBe(4000);
+    expect(allocationRemainder("100", [60, 50])).toBe(-10);
+  });
+
+  test("requires the month lines to add up to the transfer", () => {
+    expect(validateSplitAllocations({
+      total: "6000",
+      rows: [
+        { monthId: "oct", amount: "2000" },
+        { monthId: "nov", amount: "4000" },
+      ],
+    })).toEqual([]);
+    expect(validateSplitAllocations({ total: "6000", rows: [{ monthId: "oct", amount: "2000" }] })).toContain(
+      "Month amounts must add up to the total"
+    );
+    expect(validateSplitAllocations({ total: "", rows: [] })).toContain("Enter the total amount sent");
+  });
+
+  test("describes a new month and a replaced paid month", () => {
+    expect(describeAllocationLines([
+      { month_label: "October 2026", amount: 2000, action: "recorded" },
+      { month_label: "November 2026", amount: 4000, action: "updated", previous_amount: 1500, paid_before: true },
+    ])).toEqual([
+      "October 2026 — ₦2,000 recorded.",
+      "November 2026 — ₦4,000 updated. Previously ₦1,500. Already paid.",
+    ]);
+  });
+
+  test("hides settled months and always offers three months ahead", () => {
+    const anchor = { id: "nov", year: 2026, month: 11, label: "November 2026" };
+    const months = [
+      { id: "oct", year: 2026, month: 10, label: "October 2026", paid: true, amount: 2000 },
+      { id: "nov", year: 2026, month: 11, label: "November 2026", paid: true, amount: 4000 },
+      { id: "dec", year: 2026, month: 12, label: "December 2026", paid: false },
+    ];
+    const open = paymentMonthChoices(months, anchor, { ahead: 3, hideSettled: false });
+    expect(open.map((month) => month.label)).toEqual([
+      "October 2026",
+      "November 2026",
+      "December 2026",
+      "January 2027",
+      "February 2027",
+    ]);
+    const settled = paymentMonthChoices(months, anchor, { ahead: 3, hideSettled: true });
+    expect(settled.map((month) => month.label)).toEqual([
+      "December 2026",
+      "January 2027",
+      "February 2027",
+    ]);
+    expect(settled.find((month) => month.label === "January 2027").id).toBe("ahead-2027-1");
   });
 });

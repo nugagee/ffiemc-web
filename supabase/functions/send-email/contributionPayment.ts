@@ -15,6 +15,7 @@ export type ContributionNotice = {
   updated_by_name?: unknown;
   member_email?: unknown;
   source?: unknown;
+  split_total?: unknown;
 };
 
 export function normalizeEmail(value: unknown) {
@@ -144,6 +145,10 @@ export function buildContributionPaymentUpdatedMail(row: ContributionNotice, aud
     ["Receipt", receipt],
     ["Updated by", editor],
   ];
+  const splitTotal = Number(row.split_total);
+  if (Number.isFinite(splitTotal) && splitTotal > Number(row.amount || 0)) {
+    rows.push(["Part of transfer", moneyNaira(splitTotal)]);
+  }
   if (report) rows.push(["Report", report]);
   if (audience === "admin") rows.push(["Admin", adminUrl]);
 

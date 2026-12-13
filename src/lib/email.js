@@ -1,4 +1,5 @@
 import { subjectFromSettings } from "./emailSubjects";
+import { describeAllocationLines } from "./mediaContributions";
 import { SURVEY_FEATURES } from "../features/experienceSurvey/surveyHelpers";
 import {
   announcementMediaFromRow,
@@ -1162,6 +1163,42 @@ export async function sendContributionPaymentUpdatedEmail(contributionId) {
   });
 }
 
+export async function sendMediaTeamWelcomeEmail({
+  fullName,
+  email,
+  phone = "",
+  roleLabel = "Team member",
+}) {
+  const to = String(email || "").trim();
+  if (!to) throw new Error("Email is required");
+  const first = String(fullName || "").trim().split(/\s+/)[0] || "Friend";
+  const text =
+    `Dear ${first},\n\n` +
+    `Welcome to the social media team at ${FROM_DISPLAY}.\n\n` +
+    `Your name is now on the team list. The next time you confirm a contribution, ` +
+    `choose your name from the list instead of typing it.\n\n` +
+    `Name: ${fullName || "—"}\n` +
+    `Email: ${to}\n` +
+    `Phone: ${phone || "—"}\n` +
+    `Role: ${roleLabel || "Team member"}\n\n` +
+    `Thank you for serving with us.\n\n` +
+    `With warm regards,\nThe social media team\n${FROM_DISPLAY}\n${SITE_URL}`;
+
+  return sendViaSupabaseEmail({
+    purpose: "media_contribution",
+    to,
+    notifyAdmins: false,
+    subject: "Welcome to the Fire-Fire social media team",
+    text,
+    html: brandedEmailHtml({
+      title: "Welcome to the media team",
+      preheader: "Your name is now on the contribution list",
+      bodyText: text,
+    }),
+    replyTo: DEFAULT_ADMIN_EMAIL,
+  });
+}
+
 export async function sendMediaContributionSubmissionEmail({
   fullName,
   amount,
@@ -1170,12 +1207,20 @@ export async function sendMediaContributionSubmissionEmail({
   receiptUrl = "",
   paymentDate = "",
   monthSlug = "",
+  allocations = [],
+  memberEmail = "",
+  memberPhone = "",
+  roleLabel = "",
+  registered = false,
   adminEmail,
   secondaryEmails,
   adminEmails,
   emailSubjects,
 }) {
+  const lines = describeAllocationLines(allocations);
   const money = `₦${Number(amount || 0).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
+  const applied = lines.length ? lines.join("\n") : monthLabel || "—";
+  const subjectMonth = lines.length > 1 ? `${lines.length} months` : monthLabel;
   const origin = typeof window !== "undefined" ? window.location.origin : SITE_URL;
   const auditUrl = `${origin}/admin/utilities/media-contributions`;
   const reportUrl = monthSlug ? `${origin}/contribute/media/${monthSlug}/report` : "";
@@ -1189,14 +1234,26 @@ export async function sendMediaContributionSubmissionEmail({
   const mailSubject = subjectFromSettings(
     { emailSubjects },
     "mediaContribution",
-    { fullName, amount: money, monthLabel }
+    { fullName, amount: money, monthLabel: subjectMonth }
   );
+  const first = String(fullName || "").trim().split(/\s+/)[0] || fullName || "Friend";
+  const memberText =
+    `Dear ${first},\n\n` +
+    `Thank you. We have recorded your social media team contribution of ${money}.\n\n` +
+    `Payment date: ${paidOn}\n` +
+    `Applied to:\n${applied}\n` +
+    (note ? `Note: ${note}\n` : "") +
+    `\nPlease keep this email for your records.\n\n` +
+    `With warm regards,\nThe social media team\n${FROM_DISPLAY}`;
   const text =
     `A social media team member submitted a contribution.\n\n` +
-    `Name: ${fullName}\nAmount: ${money}\nPayment date: ${paidOn}\nMonth: ${monthLabel || "—"}\n` +
+    (registered ? `New team member registered with this payment.\nEmail: ${memberEmail || "—"}\nPhone: ${memberPhone || "—"}\nRole: ${roleLabel || "Team member"}\n\n` : "") +
+    `Name: ${fullName}\nTotal sent: ${money}\nPayment date: ${paidOn}\n` +
+    `Applied to:\n${applied}\n` +
     `Note: ${note || "—"}\nReceipt: ${receiptUrl || "Not attached"}\n` +
     (reportUrl ? `Report: ${reportUrl}\n` : "") +
     `Admin: ${auditUrl}\n`;
+  const payer = String(memberEmail || "").trim();
 
   return sendViaSupabaseEmail({
     purpose: "media_contribution",
@@ -1207,19 +1264,37 @@ export async function sendMediaContributionSubmissionEmail({
     subject: mailSubject,
     text,
     html: brandedEmailHtml({
-      title: "Media contribution received",
+      title: lines.length > 1 ? "Media contribution split across months" : "Media contribution received",
       bodyHtml: fieldsTable([
+        ...(registered ? [
+          ["New team member", "Yes"],
+          ["Email", memberEmail],
+          ["Phone", memberPhone],
+          ["Role", roleLabel || "Team member"],
+        ] : []),
         ["Name", fullName],
-        ["Amount", money],
+        ["Total sent", money],
         ["Payment date", paidOn],
-        ["Month", monthLabel],
+        ["Applied to", applied],
         ["Note", note],
         ["Receipt", receiptUrl || "Not attached"],
         ["Report", reportUrl],
         ["Admin", auditUrl],
       ]),
     }),
-    replyTo: DEFAULT_ADMIN_EMAIL,
+    replyTo: payer || DEFAULT_ADMIN_EMAIL,
+    confirm: payer
+      ? {
+          to: payer,
+          subject: `Payment recorded — ${money}`,
+          text: memberText,
+          html: brandedEmailHtml({
+            title: "Your contribution was recorded",
+            preheader: `${money} received`,
+            bodyText: memberText,
+          }),
+        }
+      : undefined,
   });
 }
 

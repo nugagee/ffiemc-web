@@ -15,8 +15,9 @@ import {
   X,
 } from "lucide-react";
 import { authApi, formatApiError } from "../../../lib/api";
-import { sendContributionPaymentUpdatedEmail } from "../../../lib/email";
+import { sendContributionPaymentUpdatedEmail, sendMediaContributionSubmissionEmail } from "../../../lib/email";
 import { useAuth } from "../../../context/AuthContext";
+import { useSettings } from "../../../context/SettingsContext";
 import { PageToolbar } from "../../../components/admin/PageToolbar";
 import { Button } from "../../../components/ui/button";
 import { Input } from "../../../components/ui/input";
@@ -34,8 +35,18 @@ import {
 } from "../../../components/ui/dialog";
 import { useConfirmDialog } from "../../../components/admin/ConfirmDialog";
 import { ContributionProofDetails } from "../../../components/media/ContributionProofDetails";
+import { ContributionMonthSplit } from "../../../components/media/ContributionMonthSplit";
 import MediaContributionAnalytics from "../../../components/media/MediaContributionAnalytics";
-import { buildContributionUpsertData, formatContributionShareLine, validateContributionPayment } from "../../../lib/mediaContributions";
+import {
+  allocationPayload,
+  buildContributionUpsertData,
+  formatContributionShareLine,
+  isMissingDatabaseFunction,
+  monthRelation,
+  paymentMonthChoices,
+  validateContributionPayment,
+  validateSplitAllocations,
+} from "../../../lib/mediaContributions";
 
 const money = (n) =>
   `₦${Number(n || 0).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
@@ -92,6 +103,7 @@ function buildShareText(detail) {
 
 export default function MediaContributionsPage() {
   const { can } = useAuth();
+  const { settings } = useSettings();
   const canEdit = can("social_media_contributions", "edit");
   const canDelete = can("social_media_contributions", "delete");
   const { confirm, dialog: confirmDialog } = useConfirmDialog();
@@ -139,6 +151,11 @@ export default function MediaContributionsPage() {
   });
   const [receiptUploading, setReceiptUploading] = useState(false);
   const [receiptName, setReceiptName] = useState("");
+  const [contribCalendar, setContribCalendar] = useState([]);
+  const [contribSelectedIds, setContribSelectedIds] = useState([]);
+  const [contribAmounts, setContribAmounts] = useState({});
+  const [splitSupported, setSplitSupported] = useState(true);
+  const contribIdentity = useRef("");
 
   const [commitDialog, setCommitDialog] = useState(false);
   const [commitForm, setCommitForm] = useState({ title: "", description: "", amount: "", status: "planned" });
@@ -320,6 +337,9 @@ export default function MediaContributionsPage() {
     setEditingContribution(null);
     setContribForm(emptyContribForm());
     setReceiptName("");
+    setContribSelectedIds([]);
+    setContribAmounts({});
+    contribIdentity.current = "";
     setContribDialog(true);
   };
 
@@ -342,6 +362,98 @@ export default function MediaContributionsPage() {
     setContribDialog(false);
     setEditingContribution(null);
   };
+
+  const anchorMonth = months.find((month) => month.id === selectedMonthId) || detail?.month || null;
+
+  useEffect(() => {
+    if (!contribDialog || editingContribution || !anchorMonth?.slug) return undefined;
+    const identity = contribForm.team_member_id
+      ? `id:${contribForm.team_member_id}`
+      : `name:${String(contribForm.full_name || "").trim().toLowerCase()}`;
+    const handle = window.setTimeout(async () => {
+      const rosterPerson = (detail?.roster || []).find((member) => member.id === contribForm.team_member_id);
+      const fallback = (months || []).map((month) => ({
+        id: month.id,
+        label: month.label,
+        slug: month.slug,
+        year: month.year,
+        month: month.month,
+        is_open: month.is_open,
+        relation: monthRelation(anchorMonth, month),
+        paid: Boolean(month.id === anchorMonth.id && rosterPerson?.paid),
+        amount: month.id === anchorMonth.id && rosterPerson?.paid ? rosterPerson.amount : null,
+      }));
+      try {
+        const result = await authApi.getPublicMediaPaymentCalendar({
+          slug: anchorMonth.slug,
+          teamMemberId: contribForm.team_member_id || null,
+          fullName: contribForm.team_member_id ? "" : contribForm.full_name,
+        });
+        const rows = Array.isArray(result?.months) ? result.months : fallback;
+        setSplitSupported(true);
+        setContribCalendar(rows);
+        if (contribIdentity.current !== identity) {
+          contribIdentity.current = identity;
+          const current = rows.find((month) => month.relation === "current" && !month.paid) || rows.find((month) => month.id === anchorMonth.id);
+          setContribSelectedIds(current && !current.paid ? [current.id] : []);
+          setContribAmounts({});
+        }
+      } catch (err) {
+        if (!isMissingDatabaseFunction(err)) {
+          toast.error(formatApiError(err.message) || "Could not load month payment status");
+        }
+        setSplitSupported(false);
+        setContribCalendar(fallback);
+        if (contribIdentity.current !== identity) {
+          contribIdentity.current = identity;
+          const current = fallback.find((month) => month.id === anchorMonth.id && !month.paid);
+          setContribSelectedIds(current ? [current.id] : []);
+          setContribAmounts({});
+        }
+      }
+    }, contribForm.team_member_id ? 0 : 400);
+    return () => window.clearTimeout(handle);
+  }, [
+    contribDialog,
+    editingContribution,
+    anchorMonth,
+    months,
+    detail,
+    contribForm.team_member_id,
+    contribForm.full_name,
+  ]);
+
+  const adminIdentityChosen = Boolean(contribForm.team_member_id)
+    || String(contribForm.full_name || "").trim().length >= 2;
+  const adminMonthChoices = useMemo(
+    () => paymentMonthChoices(contribCalendar, anchorMonth, { ahead: 3, hideSettled: adminIdentityChosen }),
+    [contribCalendar, anchorMonth, adminIdentityChosen]
+  );
+  const adminRows = adminMonthChoices
+    .filter((month) => contribSelectedIds.includes(month.id))
+    .map((month) => ({
+      monthId: month.id,
+      year: month.year,
+      month: month.month,
+      amount: contribAmounts[month.id],
+      label: month.label,
+      slug: month.slug,
+    }));
+  const manualReady = editingContribution
+    ? validateContributionPayment({ ...contribForm, month_id: contribForm.month_id || selectedMonthId }).length === 0
+      && Boolean(contribForm.payment_date)
+    : adminIdentityChosen
+      && Boolean(contribForm.payment_date)
+      && validateSplitAllocations({ total: contribForm.amount, rows: adminRows }).length === 0;
+
+  useEffect(() => {
+    if (editingContribution) return;
+    const allowed = new Set(adminMonthChoices.map((month) => month.id));
+    setContribSelectedIds((current) => {
+      const next = current.filter((id) => allowed.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }, [adminMonthChoices, editingContribution]);
 
   const reportPaymentEmail = (result) => {
     const memberSent = Boolean(result?.memberSent);
@@ -368,9 +480,54 @@ export default function MediaContributionsPage() {
   };
 
   const saveContribution = async () => {
-    const monthId = editingContribution ? contribForm.month_id || selectedMonthId : selectedMonthId;
-    if (!monthId) return;
-    const problems = validateContributionPayment({ ...contribForm, month_id: monthId });
+    if (editingContribution) {
+      const monthId = contribForm.month_id || selectedMonthId;
+      if (!monthId) return;
+      const problems = validateContributionPayment({ ...contribForm, month_id: monthId });
+      if (problems.length) {
+        toast.error(problems[0]);
+        return;
+      }
+      setContribSaving(true);
+      let saved;
+      try {
+        saved = await authApi.upsertMediaContribution(
+          editingContribution.id,
+          buildContributionUpsertData(
+            { ...contribForm, month_id: monthId },
+            { editing: true }
+          )
+        );
+      } catch (err) {
+        toast.error(formatApiError(err.message));
+        setContribSaving(false);
+        return;
+      }
+      toast.success("Payment updated");
+      closeContribDialog();
+      setContribForm(emptyContribForm());
+      setReceiptName("");
+      setContribSaving(false);
+      try {
+        const mailed = await sendContributionPaymentUpdatedEmail(saved?.id || editingContribution.id);
+        reportPaymentEmail(mailed);
+      } catch (err) {
+        toast.error(`Payment saved, but the confirmation email failed: ${formatApiError(err.message)}`);
+      }
+      try {
+        await invalidateAnalytics();
+        await Promise.all([loadMonths(), loadDetail(selectedMonthId || monthId)]);
+      } catch (err) {
+        toast.error(formatApiError(err.message) || "Payment saved, but the list could not be refreshed");
+      }
+      return;
+    }
+
+    const rows = adminRows;
+    const problems = validateSplitAllocations({ total: contribForm.amount, rows });
+    if (!contribForm.team_member_id && String(contribForm.full_name || "").trim().length < 2) {
+      problems.unshift("Select a team member or enter a name");
+    }
     if (problems.length) {
       toast.error(problems[0]);
       return;
@@ -378,39 +535,78 @@ export default function MediaContributionsPage() {
     setContribSaving(true);
     let saved;
     try {
-      saved = await authApi.upsertMediaContribution(
-        editingContribution?.id || null,
-        buildContributionUpsertData(
-          { ...contribForm, month_id: monthId },
-          { editing: Boolean(editingContribution) }
-        )
-      );
+      if (!splitSupported && !(rows.length === 1 && rows[0].monthId === selectedMonthId)) {
+        throw new Error("Splitting a payment across months needs the latest database update.");
+      }
+      if (splitSupported) {
+        saved = await authApi.recordMediaContributionSplit({
+          team_member_id: contribForm.team_member_id || null,
+          full_name: contribForm.full_name || "",
+          total: Number(contribForm.amount),
+          note: contribForm.note || "",
+          receipt_url: contribForm.receipt_url || "",
+          payment_date: contribForm.payment_date || null,
+          allocations: rows.map((row) => allocationPayload(row)),
+        });
+      } else {
+        saved = await authApi.upsertMediaContribution(
+          null,
+          buildContributionUpsertData(
+            { ...contribForm, month_id: selectedMonthId },
+            { editing: false }
+          )
+        );
+        saved = {
+          ...saved,
+          full_name: saved.full_name || contribForm.full_name,
+          total: saved.amount,
+          payment_date: saved.payment_date || contribForm.payment_date,
+          receipt_url: saved.receipt_url || contribForm.receipt_url,
+          note: saved.note || contribForm.note,
+          allocations: [{
+            month_label: anchorMonth?.label || "",
+            month_slug: anchorMonth?.slug || "",
+            amount: saved.amount,
+            action: "recorded",
+          }],
+        };
+      }
     } catch (err) {
       toast.error(formatApiError(err.message));
       setContribSaving(false);
       return;
     }
 
-    const wasEdit = Boolean(editingContribution?.id);
-    toast.success(wasEdit ? "Payment updated" : "Contribution recorded");
-    const editedId = editingContribution?.id;
+    toast.success("Contribution recorded");
+    const allocations = saved?.allocations || [];
     closeContribDialog();
     setContribForm(emptyContribForm());
     setReceiptName("");
+    setContribSelectedIds([]);
+    setContribAmounts({});
+    contribIdentity.current = "";
     setContribSaving(false);
-
-    if (wasEdit) {
-      try {
-        const mailed = await sendContributionPaymentUpdatedEmail(saved?.id || editedId);
-        reportPaymentEmail(mailed);
-      } catch (err) {
-        toast.error(`Payment saved, but the confirmation email failed: ${formatApiError(err.message)}`);
-      }
+    try {
+      await sendMediaContributionSubmissionEmail({
+        fullName: saved.full_name,
+        amount: saved.total || saved.amount,
+        monthLabel: allocations.map((row) => row.month_label).filter(Boolean).join(", ") || anchorMonth?.label,
+        note: saved.note || contribForm.note,
+        receiptUrl: saved.receipt_url || contribForm.receipt_url,
+        paymentDate: saved.payment_date || contribForm.payment_date,
+        monthSlug: allocations[0]?.month_slug || anchorMonth?.slug || "",
+        allocations,
+        adminEmail: settings.notificationEmail,
+        secondaryEmails: settings.secondaryNotificationEmails,
+        emailSubjects: settings.emailSubjects,
+      });
+      toast.success("Notification sent to the church email list");
+    } catch (err) {
+      toast.error(`Payment saved, but the confirmation email failed: ${formatApiError(err.message)}`);
     }
-
     try {
       await invalidateAnalytics();
-      await Promise.all([loadMonths(), loadDetail(selectedMonthId || monthId)]);
+      await Promise.all([loadMonths(), loadDetail(selectedMonthId)]);
     } catch (err) {
       toast.error(formatApiError(err.message) || "Payment saved, but the list could not be refreshed");
     }
@@ -762,7 +958,7 @@ export default function MediaContributionsPage() {
                 </Badge>
               </div>
               <p className="text-sm text-gray-500">
-                Share payment link with members as they send money. Paid names are greyed out automatically.
+                Share a payment link, or record a transfer here and split it across past and upcoming months. Months already paid stay marked.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -837,6 +1033,11 @@ export default function MediaContributionsPage() {
                           className="mt-2"
                         />
                       ) : null}
+                      {m.paid && m.payment_batch_id ? (
+                        <p className="text-[11px] font-medium text-red-700 mt-1">
+                          Part of a {money(m.split_total)} transfer
+                        </p>
+                      ) : null}
                     </div>
                     {m.paid ? (
                       <Badge className="bg-green-100 text-green-800 shrink-0 mt-0.5">
@@ -881,6 +1082,11 @@ export default function MediaContributionsPage() {
                           compact
                           className="mt-2"
                         />
+                        {c.payment_batch_id ? (
+                          <p className="text-[11px] font-medium text-red-700 mt-1">
+                            Split from one transfer of {money(c.split_total || c.amount)}
+                          </p>
+                        ) : null}
                       </div>
                       <div className="text-right shrink-0">
                         <p className="font-semibold text-red-700">{money(c.amount)}</p>
@@ -1111,7 +1317,7 @@ export default function MediaContributionsPage() {
 
       {/* Contribution dialog */}
       <Dialog open={contribDialog} onOpenChange={(open) => { if (!open) closeContribDialog(); else setContribDialog(true); }}>
-        <DialogContent>
+        <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>{editingContribution ? "Edit payment" : "Add contribution manually"}</DialogTitle>
           </DialogHeader>
@@ -1122,8 +1328,15 @@ export default function MediaContributionsPage() {
                 {editingContribution.updated_at
                   ? ` · last saved ${new Date(editingContribution.updated_at).toLocaleString()}`
                   : ""}
+                {editingContribution.payment_batch_id
+                  ? ` · one slice of ${money(editingContribution.split_total)}`
+                  : ""}
               </p>
-            ) : null}
+            ) : (
+              <p className="text-xs text-gray-500">
+                Record one transfer and divide it across any past, current, or upcoming month. A green Paid mark means that month already has a payment for this person.
+              </p>
+            )}
             {editingContribution ? (
               <div className="space-y-1.5">
                 <Label>Month</Label>
@@ -1160,10 +1373,10 @@ export default function MediaContributionsPage() {
                 ) : null}
                 {(detail?.roster || []).map((m) => {
                   const isThisPayment = editingContribution && (m.contribution_id === editingContribution.id || m.id === editingContribution.team_member_id);
-                  const locked = m.paid && !isThisPayment;
+                  const locked = Boolean(editingContribution) && m.paid && !isThisPayment;
                   return (
                     <option key={m.id} value={m.id} disabled={locked} className={locked ? "text-gray-400" : ""}>
-                      {m.full_name}{locked ? " (Paid)" : ""}
+                      {m.full_name}{m.paid ? " · paid this month" : ""}
                     </option>
                   );
                 })}
@@ -1178,10 +1391,25 @@ export default function MediaContributionsPage() {
                 />
               </div>
             )}
-            <div className="space-y-1.5">
-              <Label>Amount (₦)</Label>
-              <Input type="number" value={contribForm.amount} onChange={(e) => setContribForm({ ...contribForm, amount: e.target.value })} />
-            </div>
+            {editingContribution ? (
+              <div className="space-y-1.5">
+                <Label>Amount (₦)</Label>
+                <Input type="number" value={contribForm.amount} onChange={(e) => setContribForm({ ...contribForm, amount: e.target.value })} />
+              </div>
+            ) : (
+              <ContributionMonthSplit
+                months={adminMonthChoices}
+                total={contribForm.amount}
+                onTotalChange={(value) => setContribForm((current) => ({ ...current, amount: value }))}
+                selectedIds={contribSelectedIds}
+                onToggle={(id) => setContribSelectedIds((current) => (
+                  current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
+                ))}
+                amounts={contribAmounts}
+                onAmountChange={(id, value) => setContribAmounts((current) => ({ ...current, [id]: value }))}
+                disabled={contribSaving}
+              />
+            )}
             <div className="space-y-1.5">
               <Label>Payment date</Label>
               <Input
@@ -1237,7 +1465,11 @@ export default function MediaContributionsPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={closeContribDialog}>Cancel</Button>
-            <Button className="bg-red-600 hover:bg-red-700" disabled={receiptUploading || contribSaving} onClick={saveContribution}>
+            <Button
+              className="bg-red-600 hover:bg-red-700 disabled:bg-gray-300 disabled:text-gray-500 disabled:hover:bg-gray-300 disabled:cursor-not-allowed"
+              disabled={!manualReady || receiptUploading || contribSaving}
+              onClick={saveContribution}
+            >
               {contribSaving ? "Saving…" : "Save"}
             </Button>
           </DialogFooter>

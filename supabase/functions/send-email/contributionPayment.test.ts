@@ -64,6 +64,11 @@ test("letters use the church template and the saved payment details", () => {
   assert.match(admin.text, /Via payment link/);
 });
 
+test("a split slice names the full transfer", () => {
+  const mail = buildContributionPaymentUpdatedMail({ ...row, amount: 2000, split_total: 6000 }, "admin");
+  assert.match(mail.text, /Part of transfer: ₦6,000/);
+});
+
 test("escapes payment notes so the letter cannot inject markup", () => {
   const mail = buildContributionPaymentUpdatedMail({
     ...row,

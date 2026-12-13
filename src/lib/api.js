@@ -1149,6 +1149,39 @@ export const authApi = {
     rpc("admin_media_contribution_analytics", { p_token: getAdminToken() }),
   getPublicMediaContributionMonth: (slug) =>
     rpc("public_get_media_contribution_month", { p_slug: slug }),
+  getPublicMediaPaymentCalendar: ({ slug, teamMemberId = null, fullName = "" }) =>
+    rpc("public_media_payment_calendar", {
+      p_slug: slug,
+      p_team_member_id: teamMemberId || null,
+      p_full_name: fullName || "",
+    }),
+  submitMediaContributionSplit: ({
+    slug,
+    teamMemberId = null,
+    fullName = "",
+    total,
+    note = "",
+    receiptUrl = "",
+    paymentDate = null,
+    allocations = [],
+    register = null,
+  }) =>
+    rpc("submit_media_contribution_split", {
+      p_slug: slug,
+      p_team_member_id: teamMemberId || null,
+      p_full_name: fullName || "",
+      p_total: total,
+      p_note: note || "",
+      p_receipt_url: receiptUrl || "",
+      p_payment_date: paymentDate || null,
+      p_allocations: allocations,
+      p_register: register,
+    }),
+  recordMediaContributionSplit: (data) =>
+    rpc("admin_record_media_contribution_split", {
+      p_token: getAdminToken(),
+      p_data: data || {},
+    }),
   submitMediaContribution: ({
     slug,
     teamMemberId = null,
