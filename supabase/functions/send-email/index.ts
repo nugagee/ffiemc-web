@@ -10,6 +10,7 @@ import {
 } from "./contributionPayment.ts";
 import {
   CONTRIBUTION_PAYMENT_UPDATED,
+  MEDIA_CONDUCT_COMPLETE,
   PUBLIC_PURPOSES,
   consumesBulkEmailQuota,
   gatePurpose,
@@ -151,6 +152,15 @@ Deno.serve(async (req) => {
       }
     }
 
+    let attachments;
+    if (purpose === MEDIA_CONDUCT_COMPLETE) {
+      try {
+        attachments = normalizePdfAttachment(body.attachments);
+      } catch (attachErr) {
+        return json({ error: attachErr?.message || "Signed PDF is required" }, 400);
+      }
+    }
+
     const primary = await resendSend(resendApiKey, {
       from: fromEmail,
       to: recipients,
@@ -158,6 +168,7 @@ Deno.serve(async (req) => {
       text: text || stripHtml(html || ""),
       html,
       reply_to: body.replyTo || undefined,
+      attachments,
     });
 
     let confirmResult = null;
@@ -182,6 +193,7 @@ Deno.serve(async (req) => {
       confirmId: confirmResult?.id || null,
       provider: "resend",
       recipients,
+      attached: Boolean(attachments?.length),
     });
   } catch (err) {
     return json({ error: err?.message || "Send failed" }, 500);
@@ -309,6 +321,19 @@ async function loadAdminEmails(supabase: ReturnType<typeof createClient>, body: 
   }
 }
 
+function normalizePdfAttachment(value: unknown) {
+  const list = Array.isArray(value) ? value : [];
+  if (list.length !== 1) throw new Error("Signed PDF is required");
+  const item = (list[0] || {}) as { filename?: string; content?: string };
+  const filename = String(item.filename || "Fire-Fire-Media-Code-of-Conduct.pdf").replace(/[^A-Za-z0-9._-]/g, "") || "Fire-Fire-Media-Code-of-Conduct.pdf";
+  if (!filename.toLowerCase().endsWith(".pdf")) throw new Error("Attachment must be a PDF");
+  const content = String(item.content || "").replace(/\s/g, "");
+  if (!/^[A-Za-z0-9+/=]+$/.test(content) || content.length < 100 || content.length > 8_000_000) {
+    throw new Error("Signed PDF is not valid");
+  }
+  return [{ filename, content }];
+}
+
 async function resendSend(
   apiKey: string,
   payload: {
@@ -318,6 +343,7 @@ async function resendSend(
     text: string;
     html?: string;
     reply_to?: string;
+    attachments?: { filename: string; content: string }[];
   }
 ) {
   const response = await fetch("https://api.resend.com/emails", {

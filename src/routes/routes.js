@@ -88,6 +88,8 @@ import MediaContributionSubmitPage from "../pages/MediaContributionSubmitPage";
 import MediaContributionReportPage from "../pages/MediaContributionReportPage";
 import DepartmentContributionSubmitPage from "../pages/DepartmentContributionSubmitPage";
 import DepartmentContributionReportPage from "../pages/DepartmentContributionReportPage";
+import MediaConductPage from "../pages/MediaConductPage";
+import MediaConductAdminPage from "../pages/admin/utilities/MediaConductAdminPage";
 import AnnouncementsPanel from "../components/admin/AnnouncementsPanel";
 import BannerAnalyticsPage from "../components/admin/BannerAnalyticsPage";
 import FacebookLiveAnalyticsPage from "../components/admin/FacebookLiveAnalyticsPage";
@@ -166,6 +168,7 @@ const AllPages = () => (
             <Route path="/volunteer/:slug" element={<VolunteerRegisterPage />} />
             <Route path="/contribute/media/:slug" element={<MediaContributionSubmitPage />} />
             <Route path="/contribute/media/:slug/report" element={<MediaContributionReportPage />} />
+            <Route path="/media/code-of-conduct" element={<MediaConductPage />} />
             <Route path="/contribute/:departmentSlug/:monthSlug" element={<DepartmentContributionSubmitPage />} />
             <Route path="/contribute/:departmentSlug/:monthSlug/report" element={<DepartmentContributionReportPage />} />
             <Route path="/meeting/:id" element={<MeetingJoinPage />} />
@@ -503,6 +506,14 @@ const AllPages = () => (
                 element={
                   <RequirePermission feature="department_contributions">
                     <DepartmentContributionsPage />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="utilities/media-conduct"
+                element={
+                  <RequirePermission feature="media_conduct">
+                    <MediaConductAdminPage />
                   </RequirePermission>
                 }
               />

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CONTRIBUTION_PAYMENT_UPDATED, PUBLIC_PURPOSES, consumesBulkEmailQuota, gatePurpose } from "./policy.ts";
+import { CONTRIBUTION_PAYMENT_UPDATED, MEDIA_CONDUCT_COMPLETE, PUBLIC_PURPOSES, consumesBulkEmailQuota, gatePurpose } from "./policy.ts";
 
 test("contribution updates require an admin session and stay off the bulk quota", () => {
   assert.equal(PUBLIC_PURPOSES.has(CONTRIBUTION_PAYMENT_UPDATED), false);
@@ -22,11 +22,26 @@ test("contribution updates require an admin session and stay off the bulk quota"
   assert.equal(consumesBulkEmailQuota("compose", 2), true);
   assert.equal(consumesBulkEmailQuota("media_contribution", 1), false);
   assert.equal(consumesBulkEmailQuota("contact", 1), false);
+  assert.equal(PUBLIC_PURPOSES.has(MEDIA_CONDUCT_COMPLETE), false);
+  assert.equal(consumesBulkEmailQuota(MEDIA_CONDUCT_COMPLETE, 1), false);
+  assert.deepEqual(
+    gatePurpose({ sessionOk: false, bearerIsService: false, purpose: MEDIA_CONDUCT_COMPLETE }),
+    { ok: false, status: 403, error: "Admin session required" }
+  );
+  assert.deepEqual(
+    gatePurpose({ sessionOk: true, bearerIsService: false, purpose: MEDIA_CONDUCT_COMPLETE }),
+    { ok: true }
+  );
 });
 
 test("existing public and service purposes keep their gates", () => {
   assert.deepEqual(
     gatePurpose({ sessionOk: false, bearerIsService: false, purpose: "media_contribution" }),
+    { ok: true }
+  );
+  assert.equal(PUBLIC_PURPOSES.has("media_conduct"), true);
+  assert.deepEqual(
+    gatePurpose({ sessionOk: false, bearerIsService: false, purpose: "media_conduct" }),
     { ok: true }
   );
   assert.deepEqual(

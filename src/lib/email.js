@@ -145,6 +145,7 @@ export async function sendViaSupabaseEmail({
   adminEmails,
   confirm,
   contributionId,
+  attachments,
   adminOnly = false,
 }) {
   const edgeUrl = process.env.REACT_APP_SUPABASE_URL;
@@ -171,6 +172,7 @@ export async function sendViaSupabaseEmail({
     "member_announcement",
     "meeting_invite",
     "media_contribution",
+    "media_conduct",
     "experience_survey",
   ]);
   const purposeKey = String(purpose || "").toLowerCase();
@@ -194,6 +196,7 @@ export async function sendViaSupabaseEmail({
         secondaryEmails,
         adminEmails,
         confirm,
+        attachments,
       };
 
   const post = async (bearer) => {
@@ -1160,6 +1163,88 @@ export async function sendContributionPaymentUpdatedEmail(contributionId) {
     purpose: "contribution_payment_updated",
     contributionId: id,
     adminOnly: true,
+  });
+}
+
+export async function sendMediaConductAdminEmail({
+  fullName,
+  email,
+  phone = "",
+  residence = "",
+  branchName = "",
+  section = "",
+  effectiveDate = "",
+  adminEmail,
+  secondaryEmails,
+  adminEmails,
+}) {
+  const text =
+    `A volunteer submitted the Media Team Code of Conduct.\n\n` +
+    `Name: ${fullName || "—"}\n` +
+    `Email: ${email || "—"}\n` +
+    `Phone: ${phone || "—"}\n` +
+    `Address: ${residence || "—"}\n` +
+    `Church branch: ${branchName || "—"}\n` +
+    `Media section: ${section || "—"}\n` +
+    `Effective date: ${effectiveDate || "—"}\n\n` +
+    `Add the leader and pastor signatures from the admin page:\n${SITE_URL}/admin/utilities/media-conduct`;
+
+  return sendViaSupabaseEmail({
+    purpose: "media_conduct",
+    notifyAdmins: true,
+    adminEmail,
+    secondaryEmails,
+    adminEmails,
+    subject: `Media code of conduct — ${fullName || "new volunteer"}`,
+    text,
+    html: brandedEmailHtml({
+      title: "New code of conduct",
+      preheader: `${fullName || "A volunteer"} submitted the media code of conduct`,
+      bodyHtml:
+        fieldsTable([
+          ["Name", fullName],
+          ["Email", email],
+          ["Phone", phone],
+          ["Address", residence],
+          ["Church branch", branchName],
+          ["Media section", section],
+          ["Effective date", effectiveDate],
+        ]) +
+        `<p style="margin:16px 0 0;line-height:1.55;color:#1f2937">Add the leader and pastor signatures from the admin page.</p>`,
+    }),
+    replyTo: email || DEFAULT_ADMIN_EMAIL,
+  });
+}
+
+export async function sendMediaConductCompletionEmail({ fullName, email, pdfBase64 }) {
+  const to = String(email || "").trim();
+  if (!to) throw new Error("Email is required");
+  const first = String(fullName || "").trim().split(/\s+/)[0] || "Friend";
+  const text =
+    `Dear ${first},\n\n` +
+    `Congratulations. Your Media Team Code of Conduct for ${FROM_DISPLAY} is now complete.\n\n` +
+    `The media team leader and the pastors in charge have added their signatures to yours. ` +
+    `Thank you for reading the code and for offering yourself to serve.\n\n` +
+    `Your signed copy is attached as a PDF. Please keep it for your records.\n\n` +
+    `We are glad to have you on the team.\n\n` +
+    `With warm regards,\n${FROM_DISPLAY}\n${SITE_URL}`;
+
+  return sendViaSupabaseEmail({
+    purpose: "media_conduct_complete",
+    to,
+    notifyAdmins: false,
+    subject: "Congratulations — your signed Media Team Code of Conduct",
+    text,
+    html: brandedEmailHtml({
+      title: "Congratulations",
+      preheader: "Your signed Media Team Code of Conduct is attached",
+      bodyText: text,
+    }),
+    attachments: [{
+      filename: "Fire-Fire-Media-Code-of-Conduct.pdf",
+      content: pdfBase64,
+    }],
+    replyTo: DEFAULT_ADMIN_EMAIL,
   });
 }
 

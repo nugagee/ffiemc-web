@@ -24,6 +24,7 @@ export const DASHBOARD_FEATURES = [
   { key: "fire_buddy", group: "Utilities", label: "Fire Buddy", hint: "AI assistant for content writing, announcements, and admin help — with usage limits", actions: ["view", "edit"] },
   { key: "social_media_contributions", group: "Utilities", label: "Social media contributions", hint: "Monthly team dues, payment links, equipment commitments, and shareable audit reports", actions: ["view", "edit", "delete"] },
   { key: "department_contributions", group: "Utilities", label: "Department contributions", hint: "Youth and other department monthly contributions, payment links, and registration-list rosters", actions: ["view", "edit", "delete"] },
+  { key: "media_conduct", group: "Utilities", label: "Media code of conduct", hint: "Edit the code wording, then review signed acknowledgments and leader signatures", actions: ["view", "edit", "delete"] },
 ];
 
 const copy = (fields) => ({ kind: "copy", fields });

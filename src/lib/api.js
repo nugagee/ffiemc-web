@@ -1218,6 +1218,16 @@ export const authApi = {
     }),
   deleteDepartmentCommitment: (id) =>
     rpc("admin_delete_department_commitment", { p_token: getAdminToken(), p_id: id }),
+  getPublicMediaConductDocument: () => rpc("public_get_media_conduct_document"),
+  getMediaConductDocument: () => rpc("admin_get_media_conduct_document", { p_token: getAdminToken() }),
+  saveMediaConductDocument: (data) => rpc("admin_save_media_conduct_document", { p_token: getAdminToken(), p_data: data || {} }),
+  submitMediaConduct: (data) => rpc("submit_media_conduct", { p_data: data || {} }),
+  listMediaConduct: () => rpc("admin_list_media_conduct", { p_token: getAdminToken() }),
+  getMediaConduct: (id) => rpc("admin_get_media_conduct", { p_token: getAdminToken(), p_id: id }),
+  saveMediaConductSignatures: (id, data) =>
+    rpc("admin_save_media_conduct_signatures", { p_token: getAdminToken(), p_id: id, p_data: data || {} }),
+  deleteMediaConduct: (id) => rpc("admin_delete_media_conduct", { p_token: getAdminToken(), p_id: id }),
+  markMediaConductEmailed: (id) => rpc("admin_mark_media_conduct_emailed", { p_token: getAdminToken(), p_id: id }),
   upsertDepartmentRosterMember: (departmentId, id, data) =>
     rpc("admin_upsert_department_roster", {
       p_token: getAdminToken(),
