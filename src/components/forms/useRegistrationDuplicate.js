@@ -23,9 +23,16 @@ export function useRegistrationDuplicate({ email, phone, context = "registration
   const [confirmedId, setConfirmedId] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const canAddMedia = (found) => context === "volunteer"
+    && found.length > 0
+    && found.every((match) => match.match_on === "both" && match.has_media === false);
+
   const prepare = async () => {
     const found = await duplicates.check();
     if (!found.length) return { blocked: false, formData: {} };
+    if (canAddMedia(found)) {
+      return { blocked: false, formData: { duplicate_resolution: "add_media_role" } };
+    }
     if (mode !== "self" && mode !== "beneficiary") {
       setError("Choose how to continue with this existing account.");
       return { blocked: true };
@@ -91,9 +98,16 @@ export function useRegistrationDuplicate({ email, phone, context = "registration
     }
   };
 
+  const addingMedia = canAddMedia(duplicates.matches);
+
   const panel = (
     <>
-      {duplicates.matches.length && !otpOpen ? (
+      {addingMedia ? (
+        <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900" role="status">
+          This email and phone are already registered. You can still apply. When an admin approves you, Media is added to the roles you already have.
+        </p>
+      ) : null}
+      {duplicates.matches.length && !addingMedia && !otpOpen ? (
         <DuplicateMatchCard
           matches={duplicates.matches}
           mode={mode}

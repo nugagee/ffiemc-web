@@ -1,7 +1,7 @@
 {
   "files": {
-    "main.css": "/static/css/main.92d00dad.css",
-    "main.js": "/static/js/main.4fbfe6ac.js",
+    "main.css": "/static/css/main.e12de548.css",
+    "main.js": "/static/js/main.4c16016f.js",
     "static/js/389.6dff4142.chunk.js": "/static/js/389.6dff4142.chunk.js",
     "static/js/453.6ec4ad49.chunk.js": "/static/js/453.6ec4ad49.chunk.js",
     "static/js/239.404e3800.chunk.js": "/static/js/239.404e3800.chunk.js",
@@ -14,8 +14,8 @@
     "static/media/happy-new-month-september-2025.png": "/static/media/happy-new-month-september-2025.fcc59773e2fbcd3a40eb.png",
     "static/media/404.svg": "/static/media/404.6e96ebbe091c1eb00e1bfec8b336e23d.svg",
     "index.html": "/index.html",
-    "main.92d00dad.css.map": "/static/css/main.92d00dad.css.map",
-    "main.4fbfe6ac.js.map": "/static/js/main.4fbfe6ac.js.map",
+    "main.e12de548.css.map": "/static/css/main.e12de548.css.map",
+    "main.4c16016f.js.map": "/static/js/main.4c16016f.js.map",
     "389.6dff4142.chunk.js.map": "/static/js/389.6dff4142.chunk.js.map",
     "453.6ec4ad49.chunk.js.map": "/static/js/453.6ec4ad49.chunk.js.map",
     "239.404e3800.chunk.js.map": "/static/js/239.404e3800.chunk.js.map",
@@ -23,7 +23,7 @@
     "732.40a77df8.chunk.js.map": "/static/js/732.40a77df8.chunk.js.map"
   },
   "entrypoints": [
-    "static/css/main.92d00dad.css",
-    "static/js/main.4fbfe6ac.js"
+    "static/css/main.e12de548.css",
+    "static/js/main.4c16016f.js"
   ]
 }
