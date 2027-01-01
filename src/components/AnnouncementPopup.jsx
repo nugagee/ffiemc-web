@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { X } from "lucide-react";
 import { useActiveAnnouncements } from "../hooks/useActiveAnnouncements";
 import { usePopupPriority } from "../context/PopupPriorityContext";
 import { trackBannerEvent } from "../lib/bannerTrack";
@@ -34,6 +35,14 @@ function hideForever(item) {
   } catch {
     /* ignore */
   }
+}
+
+function isShowOnce(item) {
+  const mode = String(item?.popup_mode || "")
+    .trim()
+    .toLowerCase();
+  if (mode) return mode === "once";
+  return Boolean(item?.show_once);
 }
 
 function orientationOf(width, height) {
@@ -100,8 +109,12 @@ export function AnnouncementPopup() {
   };
 
   const onClose = () => {
-    if (item) trackBannerEvent(item.id, "close");
-    // Close only hides for this visit — refresh shows all active banners again.
+    if (item) {
+      trackBannerEvent(item.id, "close");
+      // Once-per-visitor popups stay hidden after Close, Escape, or backdrop.
+      if (isShowOnce(item)) hideForever(item);
+    }
+    // Every-visit popups hide for this visit only — refresh shows them again.
     dismissForVisit();
   };
 
@@ -113,7 +126,10 @@ export function AnnouncementPopup() {
   };
 
   const onClickCta = () => {
-    if (item) trackBannerEvent(item.id, "click");
+    if (item) {
+      trackBannerEvent(item.id, "click");
+      if (isShowOnce(item)) hideForever(item);
+    }
     dismissForVisit();
   };
 
@@ -145,8 +161,16 @@ export function AnnouncementPopup() {
       }}
     >
       <DialogContent
-        className={`p-0 overflow-hidden gap-0 rounded-2xl [&>button]:right-3 [&>button]:top-3 [&>button]:z-20 max-h-[min(78dvh,100%)] sm:max-h-[min(88dvh,100%)] flex flex-col ${dialogWidth}`}
+        className={`p-0 overflow-hidden gap-0 rounded-2xl [&>button:last-child]:hidden max-h-[min(78dvh,100%)] sm:max-h-[min(88dvh,100%)] flex flex-col ${dialogWidth}`}
       >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close announcement"
+          className="absolute right-3 top-3 z-30 rounded-full border border-red-100 bg-white/80 p-2 text-navy/60 shadow-md transition hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
         {displayImage ? (
           <div className="w-full bg-neutral-950 shrink-0 flex items-center justify-center">
             <img
