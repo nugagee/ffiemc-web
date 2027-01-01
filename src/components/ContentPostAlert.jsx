@@ -92,16 +92,10 @@ export function ContentPostAlert() {
       MAX_ROTATE
     );
     setAlerts(remaining);
+    advancing.current = true;
     setVisible(false);
-    window.setTimeout(() => {
-      if (!remaining.length || index >= remaining.length - 1) {
-        setFinished(true);
-        setReady(false);
-        setIndex(0);
-        return;
-      }
-      setIndex((i) => Math.min(i, remaining.length - 1));
-    }, BETWEEN_MS);
+    setFinished(true);
+    setReady(false);
   };
 
   if (!current) return null;
@@ -114,7 +108,7 @@ export function ContentPostAlert() {
     <div
       className={`fixed z-[70] left-2 right-2 sm:left-auto sm:right-5 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] sm:bottom-6 sm:w-[min(100%,22rem)] max-w-[calc(100vw-1rem)] transition-all duration-300 ${
         visible && ready
-          ? "opacity-100 translate-y-0"
+          ? "opacity-100 translate-y-0 pointer-events-auto"
           : "opacity-0 translate-y-3 pointer-events-none"
       }`}
       role="status"
